@@ -153,16 +153,25 @@ void VectorMarioFCEUMMEnv::warm_up_single(int world, int stage, int area) {
     vec_emu_->reset(py::cast(0));
     auto &game = *games_[0];
     
+    // Set target level for this warmup
+    game.target_world = world;
+    game.target_stage = stage;
+    game.target_area = area;
+    
     // Press start to skip title
-    vec_emu_->step(py::cast<uint8_t>(8), py::cast(0));
-    vec_emu_->step(py::cast<uint8_t>(0), py::cast(0));
+    for (int i = 0; i < 10; i++) {
+        vec_emu_->step(py::cast<uint8_t>(8), py::cast(0));  // START pressed
+        game.write_stage();  // Write the level to RAM
+    }
+    
+    vec_emu_->step(py::cast<uint8_t>(0), py::cast(0));  // Release START
     
     // Wait for game to start (time != 0)
     for (int i = 0; i < 500; i++) {
         if (game.time() != 0) break;
         
         vec_emu_->step(py::cast<uint8_t>(8), py::cast(0));
-        game.set_level(world, stage, area);
+        game.write_stage();  // Keep writing level
         vec_emu_->step(py::cast<uint8_t>(0), py::cast(0));
         game.runout_prelevel_timer();
     }
@@ -173,8 +182,15 @@ void VectorMarioFCEUMMEnv::warm_up_single(int world, int stage, int area) {
         if (game.time() < time_last) break;
         time_last = game.time();
         
-        vec_emu_->step(py::cast<uint8_t>(8), py::cast(0));
         vec_emu_->step(py::cast<uint8_t>(0), py::cast(0));
+    }
+    
+    // Skip any busy states
+    int safety = 0;
+    while ((game.is_busy() || game.is_world_over()) && safety < 100) {
+        game.runout_prelevel_timer();
+        vec_emu_->step(py::cast<uint8_t>(0), py::cast(0));
+        safety++;
     }
 }
 
