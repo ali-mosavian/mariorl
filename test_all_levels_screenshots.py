@@ -9,24 +9,24 @@ import numpy as np
 import mario_fceumm_env
 from PIL import Image
 
-# All 32 levels in Super Mario Bros (world, stage, area)
+# All 32 levels in Super Mario Bros as (world, level) tuples
 SMB_LEVELS = [
     # World 1
-    (1, 1, 1), (1, 2, 3), (1, 3, 4), (1, 4, 5),
+    (1, 1), (1, 2), (1, 3), (1, 4),
     # World 2
-    (2, 1, 1), (2, 2, 3), (2, 3, 4), (2, 4, 5),
+    (2, 1), (2, 2), (2, 3), (2, 4),
     # World 3
-    (3, 1, 1), (3, 2, 2), (3, 3, 3), (3, 4, 4),
+    (3, 1), (3, 2), (3, 3), (3, 4),
     # World 4
-    (4, 1, 1), (4, 2, 3), (4, 3, 4), (4, 4, 5),
+    (4, 1), (4, 2), (4, 3), (4, 4),
     # World 5
-    (5, 1, 1), (5, 2, 2), (5, 3, 3), (5, 4, 4),
+    (5, 1), (5, 2), (5, 3), (5, 4),
     # World 6
-    (6, 1, 1), (6, 2, 2), (6, 3, 3), (6, 4, 4),
+    (6, 1), (6, 2), (6, 3), (6, 4),
     # World 7
-    (7, 1, 1), (7, 2, 3), (7, 3, 4), (7, 4, 5),
+    (7, 1), (7, 2), (7, 3), (7, 4),
     # World 8
-    (8, 1, 1), (8, 2, 2), (8, 3, 3), (8, 4, 4),
+    (8, 1), (8, 2), (8, 3), (8, 4),
 ]
 
 
@@ -60,18 +60,18 @@ def test_all_levels():
     successful = 0
     failed = []
     
-    for idx, (world, stage, area) in enumerate(SMB_LEVELS, 1):
-        level_name = f"{world}-{stage}"
-        print(f"\n[{idx:2d}/32] Level {level_name} (area {area})...")
+    for idx, (world, level) in enumerate(SMB_LEVELS, 1):
+        level_name = f"{world}-{level}"
+        print(f"\n[{idx:2d}/32] Level {level_name}...")
         
         try:
             # Create environment for this specific level
-            print(f"  → Creating environment for level {world}-{stage}-{area}...")
+            print(f"  → Creating environment for level {world}-{level}...")
             env = mario_fceumm_env.VectorMarioFCEUMMEnv(
                 rom_path=rom_path,
                 num_envs=1,
                 level_mode=mario_fceumm_env.LevelMode.SINGLE,
-                default_level=[world, stage, area],
+                default_level=(world, level),
                 auto_reset=False
             )
             
@@ -81,8 +81,8 @@ def test_all_levels():
             game_info = info[0]
             
             # Verify we're in the right level
-            if game_info["world"] != world or game_info["stage"] != stage:
-                print(f"  ✗ WARNING: Expected {world}-{stage}, "
+            if game_info["world"] != world or game_info["stage"] != level:
+                print(f"  ✗ WARNING: Expected {world}-{level}, "
                       f"got {game_info['world']}-{game_info['stage']}")
             
             # Get the screen buffer
@@ -90,7 +90,7 @@ def test_all_levels():
             screen = screens[0]  # (240, 256, 4)
             
             # Save screenshot
-            filename = f"{output_dir}/level_{world}-{stage}-{area}.png"
+            filename = f"{output_dir}/level_{world}-{level}.png"
             save_screenshot(screen, filename)
             
             print(f"  ✓ Screenshot saved: {filename}")
@@ -104,7 +104,7 @@ def test_all_levels():
             
         except Exception as e:
             print(f"  ✗ FAILED: {e}")
-            failed.append((world, stage, area, str(e)))
+            failed.append((world, level, str(e)))
             # Try to clean up if env was created
             try:
                 env.close()
@@ -120,8 +120,8 @@ def test_all_levels():
     
     if failed:
         print("\nFailed levels:")
-        for world, stage, area, error in failed:
-            print(f"  - Level {world}-{stage}-{area}: {error}")
+        for world, level, error in failed:
+            print(f"  - Level {world}-{level}: {error}")
     else:
         print("\n🎉 All 32 levels loaded successfully!")
     
@@ -146,8 +146,8 @@ def create_level_grid():
     
     # Load all screenshots
     images = []
-    for world, stage, area in SMB_LEVELS:
-        filename = f"{output_dir}/level_{world}-{stage}-{area}.png"
+    for world, level in SMB_LEVELS:
+        filename = f"{output_dir}/level_{world}-{level}.png"
         if os.path.exists(filename):
             img = Image.open(filename)
             images.append(img)

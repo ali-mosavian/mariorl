@@ -13,7 +13,7 @@ VectorMarioFCEUMMEnv::VectorMarioFCEUMMEnv(
     const std::string &rom_path,
     int num_envs,
     LevelMode level_mode,
-    std::array<uint8_t, 3> default_level,
+    std::array<uint8_t, 2> default_level,
     bool auto_reset,
     float death_penalty,
     float reward_min,
@@ -45,9 +45,10 @@ VectorMarioFCEUMMEnv::VectorMarioFCEUMMEnv(
         
         // Set target level for SINGLE mode
         if (level_mode_ == LevelMode::SINGLE) {
-            game->target_world = default_level_[0];
-            game->target_stage = default_level_[1];
-            game->target_area = default_level_[2];
+            auto level_data = Mario::get_level_data(default_level_[0], default_level_[1]);
+            game->target_world = level_data[0];
+            game->target_stage = level_data[1];
+            game->target_area = level_data[2];
         }
         
         games_.push_back(std::move(game));
@@ -78,18 +79,13 @@ int VectorMarioFCEUMMEnv::level_key(int world, int stage) const {
 void VectorMarioFCEUMMEnv::prewarm_snapshots() {
     if (level_mode_ == LevelMode::SINGLE) {
         // Only need default level
-        create_snapshot_for_level(
-            default_level_[0],
-            default_level_[1],
-            default_level_[2]
-        );
+        create_snapshot_for_level(default_level_[0], default_level_[1]);
     } else {
         // Pre-warm all levels for SEQUENTIAL/RANDOM
         for (int i = 0; i < Mario::SMB_NUM_LEVELS; i++) {
             create_snapshot_for_level(
                 Mario::SMB_LEVELS[i][0],
-                Mario::SMB_LEVELS[i][1],
-                Mario::SMB_LEVELS[i][2]
+                Mario::SMB_LEVELS[i][1]
             );
         }
     }
@@ -97,14 +93,15 @@ void VectorMarioFCEUMMEnv::prewarm_snapshots() {
 
 void VectorMarioFCEUMMEnv::create_snapshot_for_level(
     int world,
-    int stage,
-    int area
+    int level
 ) {
-    int key = level_key(world, stage);
+    // Map (world, level) to (world, stage, area)
+    auto level_data = Mario::get_level_data(world, level);
+    int key = level_key(level_data[0], level_data[1]);
     if (level_snapshots_.find(key) != level_snapshots_.end()) return;
 
     // Use first environment to create snapshot
-    warm_up_single(world, stage, area);
+    warm_up_single(level_data[0], level_data[1], level_data[2]);
     
     // Save snapshot (copy the data)
     py::bytes snapshot = vec_emu_->save_state(0);
@@ -119,12 +116,14 @@ void VectorMarioFCEUMMEnv::create_snapshot_for_level(
     level_snapshots_[key] = snapshot_buf;
 }
 
-void VectorMarioFCEUMMEnv::load_level(int idx, int world, int stage, int area) {
-    int key = level_key(world, stage);
+void VectorMarioFCEUMMEnv::load_level(int idx, int world, int level) {
+    // Map (world, level) to (world, stage, area)
+    auto level_data = Mario::get_level_data(world, level);
+    int key = level_key(level_data[0], level_data[1]);
     
     // Create snapshot if needed
     if (level_snapshots_.find(key) == level_snapshots_.end()) {
-        create_snapshot_for_level(world, stage, area);
+        create_snapshot_for_level(world, level);
     }
     
     // Load snapshot - convert array back to bytes
@@ -141,8 +140,7 @@ void VectorMarioFCEUMMEnv::load_level(int idx, int world, int stage, int area) {
     // Update state
     current_levels_[idx] = {
         static_cast<uint8_t>(world),
-        static_cast<uint8_t>(stage),
-        static_cast<uint8_t>(area)
+        static_cast<uint8_t>(level)
     };
     games_[idx]->reset_reward_state();
     done_[idx] = false;
@@ -194,7 +192,7 @@ void VectorMarioFCEUMMEnv::warm_up_single(int world, int stage, int area) {
     }
 }
 
-std::array<uint8_t, 3> VectorMarioFCEUMMEnv::select_level_for_reset(int idx) {
+std::array<uint8_t, 2> VectorMarioFCEUMMEnv::select_level_for_reset(int idx) {
     if (level_mode_ == LevelMode::SINGLE) {
         return default_level_;
     } else if (level_mode_ == LevelMode::RANDOM) {
@@ -202,8 +200,7 @@ std::array<uint8_t, 3> VectorMarioFCEUMMEnv::select_level_for_reset(int idx) {
         int level_idx = dist(rng_);
         return {
             Mario::SMB_LEVELS[level_idx][0],
-            Mario::SMB_LEVELS[level_idx][1],
-            Mario::SMB_LEVELS[level_idx][2]
+            Mario::SMB_LEVELS[level_idx][1]
         };
     } else {  // SEQUENTIAL
         // Advance to next level
@@ -219,15 +216,14 @@ std::array<uint8_t, 3> VectorMarioFCEUMMEnv::select_level_for_reset(int idx) {
                     int next_idx = (i + 1) % Mario::SMB_NUM_LEVELS;
                     return {
                         Mario::SMB_LEVELS[next_idx][0],
-                        Mario::SMB_LEVELS[next_idx][1],
-                        Mario::SMB_LEVELS[next_idx][2]
+                        Mario::SMB_LEVELS[next_idx][1]
                     };
                 }
             }
         }
         
         // Default to first level if not found
-        return {Mario::SMB_LEVELS[0][0], Mario::SMB_LEVELS[0][1], Mario::SMB_LEVELS[0][2]};
+        return {Mario::SMB_LEVELS[0][0], Mario::SMB_LEVELS[0][1]};
     }
 }
 
@@ -329,7 +325,7 @@ py::tuple VectorMarioFCEUMMEnv::step(py::array_t<uint8_t> actions) {
                 
                 // Select and load next level
                 auto level = select_level_for_reset(i);
-                load_level(i, level[0], level[1], level[2]);
+                load_level(i, level[0], level[1]);
                 
                 // Skip busy states after reset
                 skip_occupied_states(i);
@@ -356,7 +352,7 @@ py::tuple VectorMarioFCEUMMEnv::reset() {
     // Reset all environments to their initial levels
     for (int i = 0; i < num_envs_; i++) {
         auto level = select_level_for_reset(i);
-        load_level(i, level[0], level[1], level[2]);
+        load_level(i, level[0], level[1]);
         skip_occupied_states(i);
     }
     

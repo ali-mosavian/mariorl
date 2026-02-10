@@ -217,4 +217,14 @@ constexpr std::array<std::array<uint8_t, 3>, SMB_NUM_LEVELS> SMB_LEVELS = {{
     {8, 1, 1}, {8, 2, 2}, {8, 3, 3}, {8, 4, 4},  // World 8
 }};
 
+// Helper function to map (world, level) to (world, stage, area)
+// e.g., (1, 1) -> {1, 1, 1}, (1, 2) -> {1, 2, 3}, (2, 1) -> {2, 1, 1}
+inline std::array<uint8_t, 3> get_level_data(int world, int level) {
+    if (world < 1 || world > 8 || level < 1 || level > 4) {
+        return {1, 1, 1};  // Default to 1-1 if invalid
+    }
+    int idx = (world - 1) * 4 + (level - 1);
+    return SMB_LEVELS[idx];
+}
+
 } // namespace Mario

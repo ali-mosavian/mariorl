@@ -44,7 +44,7 @@ public:
         const std::string &rom_path,
         int num_envs,
         LevelMode level_mode = LevelMode::SINGLE,
-        std::array<uint8_t, 3> default_level = {1, 1, 1},
+        std::array<uint8_t, 2> default_level = {1, 1},  // [world, stage]
         bool auto_reset = true,
         float death_penalty = -500.0f,
         float reward_min = -15.0f,
@@ -72,11 +72,12 @@ public:
 private:
     // Helper methods
     int level_key(int world, int stage) const;
+    std::array<uint8_t, 3> get_level_coords(int world, int stage) const;
     void prewarm_snapshots();
-    void create_snapshot_for_level(int world, int stage, int area);
+    void create_snapshot_for_level(int world, int stage);
     void warm_up_single(int world, int stage, int area);
-    std::array<uint8_t, 3> select_level_for_reset(int idx);
-    void load_level(int idx, int world, int stage, int area);
+    std::array<uint8_t, 2> select_level_for_reset(int idx);
+    void load_level(int idx, int world, int stage);
     void skip_occupied_states(int idx);
     void skip_end_of_world(int idx);
     void kill_mario(int idx);
@@ -87,13 +88,13 @@ private:
     std::string rom_path_;
     int num_envs_;
     LevelMode level_mode_;
-    std::array<uint8_t, 3> default_level_;
+    std::array<uint8_t, 2> default_level_;  // [world, stage]
     bool auto_reset_;
     float reward_min_;
     float reward_max_;
 
     // Level management
-    std::vector<std::array<uint8_t, 3>> current_levels_;
+    std::vector<std::array<uint8_t, 2>> current_levels_;  // [world, stage]
     std::map<int, py::array_t<uint8_t>> level_snapshots_;
     std::mt19937 rng_;
 

@@ -25,7 +25,7 @@ PYBIND11_MODULE(mario_fceumm_env, m) {
                 const std::string &,
                 int,
                 LevelMode,
-                std::array<uint8_t, 3>,
+                std::array<uint8_t, 2>,
                 bool,
                 float,
                 float,
@@ -34,7 +34,7 @@ PYBIND11_MODULE(mario_fceumm_env, m) {
             py::arg("rom_path"),
             py::arg("num_envs"),
             py::arg("level_mode") = LevelMode::SINGLE,
-            py::arg("default_level") = std::array<uint8_t, 3>{1, 1, 1},
+            py::arg("default_level") = std::array<uint8_t, 2>{1, 1},
             py::arg("auto_reset") = true,
             py::arg("death_penalty") = -500.0f,
             py::arg("reward_min") = -15.0f,
@@ -44,7 +44,8 @@ PYBIND11_MODULE(mario_fceumm_env, m) {
             "  rom_path: Path to Super Mario Bros ROM file\n"
             "  num_envs: Number of parallel environments\n"
             "  level_mode: Level selection mode (SINGLE/SEQUENTIAL/RANDOM)\n"
-            "  default_level: [world, stage, area] for SINGLE mode (1-indexed)\n"
+            "  default_level: (world, level) tuple (e.g., (1, 1) for World 1-1)\n"
+            "                 World: 1-8, Level: 1-4\n"
             "  auto_reset: Automatically reset terminated environments\n"
             "  death_penalty: Reward penalty for death (default: -500)\n"
             "  reward_min: Minimum reward clipping (default: -15)\n"
