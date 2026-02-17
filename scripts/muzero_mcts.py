@@ -143,14 +143,28 @@ class Sample:
 
 @dataclass
 class TransitionSample:
-    obs: np.ndarray  # uint8 [12, 64, 64]
-    action_history: np.ndarray  # float32 [12, 7]
-    actions: np.ndarray  # int64 [K]
-    rewards: np.ndarray  # float32 [K]
-    dones: np.ndarray  # float32 [K]
-    policy_target: np.ndarray  # float32 [7]
-    value_target: float
-    next_obs_seq: np.ndarray  # uint8 [K, 12, 64, 64]
+    """Training sample for the dynamics model (unrolled sequence)."""
+    obs: np.ndarray              # uint8 [12, 64, 64] — starting observation
+    action_history: np.ndarray   # float32 [history_len, 7]
+    actions: np.ndarray          # int64 [K] — sequence of actions taken
+    rewards: np.ndarray          # float32 [K] — per-step rewards
+    dones: np.ndarray            # float32 [K] — per-step done flags (0 or 1)
+    policy_target: np.ndarray    # float32 [7] — MCTS policy at root
+    value_target: float          # real-scale MC return (set retroactively)
+
+
+@dataclass
+class PendingSample:
+    """Partial sample buffered during a run, before MC return is known."""
+    obs: np.ndarray              # uint8 [12, 64, 64]
+    action_history: np.ndarray   # float32 [history_len, 7]
+    actions: np.ndarray          # int64 [K]
+    rewards: np.ndarray          # float32 [K]
+    dones: np.ndarray            # float32 [K]
+    policy_target: np.ndarray    # float32 [7]
+    chunk_return: float          # discounted return within this chunk
+    predicted_value: float       # V(s) at commit time (for diagnostics)
+    x_pos: int                   # x position at this state
 
 
 @dataclass
@@ -832,6 +846,12 @@ class MuZeroMCTS:
         self.done = False
         self.flag = False
         self.samples_generated = 0
+        self.dynamics_expansions = 0
+        self.emulator_expansions = 0
+        # Pending samples grouped into segments (split at backtrack points).
+        # Each segment is a consecutive forward run; MC returns are computed
+        # independently per segment.
+        self.pending_segments: list[list[PendingSample]] = [[]]
 
     # --- Node management ---
 
@@ -1045,17 +1065,27 @@ class MuZeroMCTS:
         self.done = False
         self.flag = False
         self.samples_generated = 0
+        self.dynamics_expansions = 0
+        self.emulator_expansions = 0
+        self.pending_segments = [[]]
 
     # --- Training sample generation ---
 
-    def _add_training_sample(self, buffer: ReplayBuffer) -> None:
-        """Generate a TransitionSample at commit time."""
+    def _add_pending_sample(self) -> None:
+        """Buffer a partial sample at commit time (value target set later).
+
+        Replays the best child's chunk on the real emulator to collect
+        (obs, actions, rewards, dones) for dynamics training.
+        The value_target (MC return) is computed retroactively after the
+        full level run completes.
+        """
         root = self.nodes[self.root]
         if root.visits <= 0 or root.emu_state is None:
             return
         if not root.children:
             return
 
+        # MCTS policy from visit counts
         policy = np.zeros(NUM_ACTIONS, dtype=np.float32)
         total_child_visits = 0
         for ci in root.children:
@@ -1069,58 +1099,106 @@ class MuZeroMCTS:
         else:
             policy[:] = 1.0 / NUM_ACTIONS
 
+        # Get predicted V(s) at this state for diagnostics
+        predicted_value = 0.0
+        if self.networks is not None and root.latent is not None and root.gru_hidden is not None:
+            _, predicted_value = self._predict(root.latent, root.gru_hidden)
+
         best_child_idx = max(root.children, key=lambda ci: self.nodes[ci].visits)
         best_child = self.nodes[best_child_idx]
-        subtree_best_x = self._subtree_best_x(self.root)
-        value_target = self._normalize_value(float(subtree_best_x - root.x_pos))
 
+        # Capture root observation
         self.env.load_state(root.emu_state)
         self.env.load_action_history(root.action_history)
         initial_frame = self.env.capture_single_frame()
         frame_stack = np.stack([initial_frame] * self.cfg.frame_stack, axis=0)
         root_obs = MarioEnvAdapter.flatten_frame_stack(frame_stack)
 
+        # Replay chunk to get per-step data
         k = len(best_child.actions)
         actions_arr = np.array(best_child.actions, dtype=np.int64)
         rewards_arr = np.zeros(k, dtype=np.float32)
         dones_arr = np.zeros(k, dtype=np.float32)
-        next_obs_list: list[np.ndarray] = []
-        frames = list(frame_stack)
 
         for i, action in enumerate(best_child.actions):
-            r, term, flag, x, frame = self.env.step_action_render(action)
+            r, term, flag, x, _ = self.env.step_action_render(action)
             rewards_arr[i] = r
             dones_arr[i] = 1.0 if term else 0.0
             self.total_env_steps += 1
-            frames.append(frame)
-            if len(frames) > self.cfg.frame_stack:
-                frames = frames[-self.cfg.frame_stack:]
-            fs = np.stack(frames, axis=0)
-            next_obs_list.append(MarioEnvAdapter.flatten_frame_stack(fs))
             if term:
                 for j in range(i + 1, k):
                     rewards_arr[j] = 0.0
                     dones_arr[j] = 1.0
-                    next_obs_list.append(next_obs_list[-1].copy())
                 break
 
-        next_obs_seq = np.stack(next_obs_list, axis=0)
-        buffer.add(TransitionSample(
+        # Compute within-chunk discounted return
+        gamma = self.cfg.discount
+        chunk_return = 0.0
+        for i in reversed(range(k)):
+            chunk_return = float(rewards_arr[i]) + gamma * chunk_return
+
+        self.pending_segments[-1].append(PendingSample(
             obs=root_obs,
             action_history=root.action_history.astype(np.float32),
             actions=actions_arr,
             rewards=rewards_arr,
             dones=dones_arr,
             policy_target=policy,
-            value_target=value_target,
-            next_obs_seq=next_obs_seq,
+            chunk_return=chunk_return,
+            predicted_value=predicted_value,
+            x_pos=root.x_pos,
         ))
         self.samples_generated += 1
+
+    def _finalize_samples(
+        self, buffer: ReplayBuffer, stats: RunStats,
+    ) -> None:
+        """Compute retroactive MC returns and add samples to replay buffer.
+
+        Each segment (split at backtrack points) gets its own backward pass:
+          G_i = chunk_return_i + gamma^k * G_{i+1}
+        where G_N = 0 at the end of each segment and k = chunk_size.
+
+        Also records V(s) predictions vs actual returns for diagnostics.
+        """
+        gamma = self.cfg.discount
+        k = self.cfg.chunk_size
+        gamma_k = gamma ** k
+
+        for segment in self.pending_segments:
+            if not segment:
+                continue
+
+            mc_return = 0.0
+            for i in reversed(range(len(segment))):
+                ps = segment[i]
+                mc_return = ps.chunk_return + gamma_k * mc_return
+
+                buffer.add(TransitionSample(
+                    obs=ps.obs,
+                    action_history=ps.action_history,
+                    actions=ps.actions,
+                    rewards=ps.rewards,
+                    dones=ps.dones,
+                    policy_target=ps.policy_target,
+                    value_target=mc_return,
+                ))
+
+                stats.value_predictions.append(ps.predicted_value)
+                stats.value_actuals.append(mc_return)
+                stats.value_positions.append(ps.x_pos)
+
+        self.pending_segments = [[]]
 
     # --- Backtracking ---
 
     def _handle_backtrack(self) -> tuple[np.ndarray, np.ndarray]:
-        """Backtrack to checkpoint. Returns (latent, gru_hidden)."""
+        """Backtrack to checkpoint. Returns (latent, gru_hidden).
+
+        Starts a new pending-sample segment so MC returns don't chain
+        across the backtrack boundary.
+        """
+        self.pending_segments.append([])
         if not self.checkpoints:
             return self._encode_observation()
         cp = self.checkpoints[-1]
@@ -1157,14 +1235,17 @@ class MuZeroMCTS:
 
     # --- Commit ---
 
-    def _do_commit(self, buffer: ReplayBuffer) -> None:
+    def _do_commit(self, buffer: ReplayBuffer, use_network: bool) -> None:
         root = self.nodes[self.root]
         if not root.children:
             lat, gru = self._handle_backtrack()
             self._rebuild_tree(lat, gru)
             return
 
-        self._add_training_sample(buffer)
+        # Only collect training samples during emulator rounds
+        # (dynamics-round policies are self-reinforcing and low quality)
+        if not use_network:
+            self._add_pending_sample()
 
         best_child = max(root.children, key=lambda ci: self.nodes[ci].visits)
         old_x = root.x_pos
@@ -1319,7 +1400,7 @@ class MuZeroMCTS:
             if self._tree_live_nodes() >= self.cfg.max_tree_nodes:
                 break
 
-        self._do_commit(buffer)
+        self._do_commit(buffer, use_network)
 
     def _xpos_value_emu(self, from_x: int) -> float:
         """Fallback: emulator-based random rollout for round 1 (no network)."""
@@ -1348,7 +1429,7 @@ class MuZeroMCTS:
             self.search_and_commit_once(buffer, use_network=use_network)
 
         elapsed = time.perf_counter() - start
-        return RunStats(
+        stats = RunStats(
             level=level,
             flags=1 if self.flag else 0,
             best_x=self.best_x,
@@ -1356,7 +1437,14 @@ class MuZeroMCTS:
             env_steps=self.total_env_steps,
             generated_samples=self.samples_generated,
             elapsed_s=elapsed,
+            dynamics_expansions=self.dynamics_expansions,
+            emulator_expansions=self.emulator_expansions,
         )
+
+        # Compute retroactive MC returns and finalize training samples
+        self._finalize_samples(buffer, stats)
+
+        return stats
 
 
 def train_muzero(
