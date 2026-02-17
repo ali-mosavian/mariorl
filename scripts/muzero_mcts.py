@@ -747,9 +747,9 @@ class MarioEnvAdapter:
         self.cfg = cfg
         self.level = level
         world, stage = level
-        w, s, a = get_level_data(world, stage)
         self.env = MarioSingleEnv(cfg.rom_path)
-        self.env.warm_up(w, s, a)
+        # reset() will warm_up on first call, then use cached snapshot
+        self.env.reset(world, stage)
         self.processor = FrameProcessor(cfg.obs_size)
         self.action_history = np.zeros(
             (cfg.action_history_len, NUM_ACTIONS), dtype=np.float32
@@ -760,8 +760,8 @@ class MarioEnvAdapter:
 
     def reset(self) -> int:
         world, stage = self.level
-        w, s, a = get_level_data(world, stage)
-        self.env.warm_up(w, s, a)
+        # reset() uses cached snapshot for fast resets
+        self.env.reset(world, stage)
         self.action_history.fill(0.0)
         return int(self.env.x_pos)
 
