@@ -5,6 +5,9 @@ import streamlit as st
 import plotly.graph_objects as go
 
 from mario_rl.dashboard.chart_helpers import COLORS
+from mario_rl.dashboard.chart_helpers import RAW_DATA_OPACITY
+from mario_rl.dashboard.chart_helpers import apply_smoothing
+from mario_rl.dashboard.chart_helpers import hex_to_rgba
 from mario_rl.dashboard.chart_helpers import make_metric_chart
 
 
@@ -28,6 +31,7 @@ def render_coordinator_tab(df: pd.DataFrame) -> None:
 
     latest = df.iloc[-1]
     model_type = _detect_model_type(df)
+    smoothing = st.session_state.get("chart_smoothing", 0.0)
 
     # Key metrics - row 1: Progress
     st.caption("PROGRESS")
@@ -70,14 +74,15 @@ def render_coordinator_tab(df: pd.DataFrame) -> None:
             ],
             "Loss",
             x_col="elapsed_min",
+            smoothing=smoothing,
         )
         st.plotly_chart(fig, use_container_width=True)
 
     with col2:
         if model_type == "dreamer":
-            fig = _make_dreamer_loss_chart(df)
+            fig = _make_dreamer_loss_chart(df, smoothing)
         else:
-            fig = _make_q_td_chart(df)
+            fig = _make_q_td_chart(df, smoothing)
         st.plotly_chart(fig, use_container_width=True)
 
     # Charts - row 2: Performance trends
@@ -91,6 +96,7 @@ def render_coordinator_tab(df: pd.DataFrame) -> None:
             ],
             "Average Reward (across workers)",
             x_col="elapsed_min",
+            smoothing=smoothing,
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -102,6 +108,7 @@ def render_coordinator_tab(df: pd.DataFrame) -> None:
             ],
             "Average Speed (x-pos / game-time)",
             x_col="elapsed_min",
+            smoothing=smoothing,
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -116,41 +123,96 @@ def render_coordinator_tab(df: pd.DataFrame) -> None:
             ],
             "Gradient Norm",
             x_col="elapsed_min",
+            smoothing=smoothing,
         )
         st.plotly_chart(fig, use_container_width=True)
 
     with col6:
-        fig = _make_throughput_chart(df)
+        fig = _make_throughput_chart(df, smoothing)
         st.plotly_chart(fig, use_container_width=True)
 
 
-def _make_q_td_chart(df: pd.DataFrame) -> go.Figure:
+def _make_q_td_chart(df: pd.DataFrame, smoothing: float = 0.0) -> go.Figure:
     """Create dual y-axis chart for Q Mean and TD Error (DDQN)."""
     fig = go.Figure()
 
     if "q_mean" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["q_mean"],
-                name="Q Mean",
-                line={"color": COLORS["blue"], "width": 2},
-                mode="lines",
-                yaxis="y",
+        if smoothing > 0:
+            # Raw data (faded)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["q_mean"],
+                    name="Q Mean (raw)",
+                    line={"color": hex_to_rgba(COLORS["blue"], RAW_DATA_OPACITY), "width": 1},
+                    mode="lines",
+                    yaxis="y",
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
             )
-        )
+            # Smoothed data
+            y_smooth = apply_smoothing(df["q_mean"], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=y_smooth,
+                    name="Q Mean",
+                    line={"color": COLORS["blue"], "width": 2},
+                    mode="lines",
+                    yaxis="y",
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["q_mean"],
+                    name="Q Mean",
+                    line={"color": COLORS["blue"], "width": 2},
+                    mode="lines",
+                    yaxis="y",
+                )
+            )
 
     if "td_error" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["td_error"],
-                name="TD Error",
-                line={"color": COLORS["sky"], "width": 2},
-                mode="lines",
-                yaxis="y2",
+        if smoothing > 0:
+            # Raw data (faded)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["td_error"],
+                    name="TD Error (raw)",
+                    line={"color": hex_to_rgba(COLORS["sky"], RAW_DATA_OPACITY), "width": 1},
+                    mode="lines",
+                    yaxis="y2",
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
             )
-        )
+            # Smoothed data
+            y_smooth = apply_smoothing(df["td_error"], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=y_smooth,
+                    name="TD Error",
+                    line={"color": COLORS["sky"], "width": 2},
+                    mode="lines",
+                    yaxis="y2",
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["td_error"],
+                    name="TD Error",
+                    line={"color": COLORS["sky"], "width": 2},
+                    mode="lines",
+                    yaxis="y2",
+                )
+            )
 
     fig.update_layout(
         title={"text": "Q-Values & TD Error", "font": {"size": 14}},
@@ -178,42 +240,52 @@ def _make_q_td_chart(df: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def _make_dreamer_loss_chart(df: pd.DataFrame) -> go.Figure:
+def _make_dreamer_loss_chart(df: pd.DataFrame, smoothing: float = 0.0) -> go.Figure:
     """Create multi-line chart for Dreamer component losses."""
     fig = go.Figure()
 
-    if "wm_loss" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["wm_loss"],
-                name="World Model",
-                line={"color": COLORS["blue"], "width": 2},
-                mode="lines",
-            )
-        )
+    loss_metrics = [
+        ("wm_loss", "World Model", COLORS["blue"]),
+        ("actor_loss", "Actor", COLORS["green"]),
+        ("critic_loss", "Critic", COLORS["yellow"]),
+    ]
 
-    if "actor_loss" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["actor_loss"],
-                name="Actor",
-                line={"color": COLORS["green"], "width": 2},
-                mode="lines",
-            )
-        )
-
-    if "critic_loss" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["critic_loss"],
-                name="Critic",
-                line={"color": COLORS["yellow"], "width": 2},
-                mode="lines",
-            )
-        )
+    for col, name, color in loss_metrics:
+        if col in df.columns:
+            if smoothing > 0:
+                # Raw data (faded)
+                fig.add_trace(
+                    go.Scatter(
+                        x=df["elapsed_min"],
+                        y=df[col],
+                        name=f"{name} (raw)",
+                        line={"color": hex_to_rgba(color, RAW_DATA_OPACITY), "width": 1},
+                        mode="lines",
+                        showlegend=False,
+                        hoverinfo="skip",
+                    )
+                )
+                # Smoothed data
+                y_smooth = apply_smoothing(df[col], smoothing)
+                fig.add_trace(
+                    go.Scatter(
+                        x=df["elapsed_min"],
+                        y=y_smooth,
+                        name=name,
+                        line={"color": color, "width": 2},
+                        mode="lines",
+                    )
+                )
+            else:
+                fig.add_trace(
+                    go.Scatter(
+                        x=df["elapsed_min"],
+                        y=df[col],
+                        name=name,
+                        line={"color": color, "width": 2},
+                        mode="lines",
+                    )
+                )
 
     fig.update_layout(
         title={"text": "Dreamer Component Losses", "font": {"size": 14}},
@@ -230,33 +302,87 @@ def _make_dreamer_loss_chart(df: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def _make_throughput_chart(df: pd.DataFrame) -> go.Figure:
+def _make_throughput_chart(df: pd.DataFrame, smoothing: float = 0.0) -> go.Figure:
     """Create dual y-axis chart for throughput metrics."""
     fig = go.Figure()
 
     if "total_sps" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["total_sps"],
-                name="Steps/sec",
-                line={"color": COLORS["green"], "width": 2},
-                mode="lines",
-                yaxis="y",
+        if smoothing > 0:
+            # Raw data (faded)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["total_sps"],
+                    name="Steps/sec (raw)",
+                    line={"color": hex_to_rgba(COLORS["green"], RAW_DATA_OPACITY), "width": 1},
+                    mode="lines",
+                    yaxis="y",
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
             )
-        )
+            # Smoothed data
+            y_smooth = apply_smoothing(df["total_sps"], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=y_smooth,
+                    name="Steps/sec",
+                    line={"color": COLORS["green"], "width": 2},
+                    mode="lines",
+                    yaxis="y",
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["total_sps"],
+                    name="Steps/sec",
+                    line={"color": COLORS["green"], "width": 2},
+                    mode="lines",
+                    yaxis="y",
+                )
+            )
 
     if "grads_per_sec" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["grads_per_sec"],
-                name="Grads/sec",
-                line={"color": COLORS["mauve"], "width": 2},
-                mode="lines",
-                yaxis="y2",
+        if smoothing > 0:
+            # Raw data (faded)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["grads_per_sec"],
+                    name="Grads/sec (raw)",
+                    line={"color": hex_to_rgba(COLORS["mauve"], RAW_DATA_OPACITY), "width": 1},
+                    mode="lines",
+                    yaxis="y2",
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
             )
-        )
+            # Smoothed data
+            y_smooth = apply_smoothing(df["grads_per_sec"], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=y_smooth,
+                    name="Grads/sec",
+                    line={"color": COLORS["mauve"], "width": 2},
+                    mode="lines",
+                    yaxis="y2",
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["grads_per_sec"],
+                    name="Grads/sec",
+                    line={"color": COLORS["mauve"], "width": 2},
+                    mode="lines",
+                    yaxis="y2",
+                )
+            )
 
     fig.update_layout(
         title={"text": "Throughput", "font": {"size": 14}},

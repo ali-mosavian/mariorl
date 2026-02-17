@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import duckdb
 import pandas as pd
 
+from mario_rl.dashboard.query import get_metrics_dir
 from mario_rl.dashboard.query import query_workers
 
 # Max valid x position in Super Mario Bros (levels are ~3000-3500 px long)
@@ -68,6 +69,16 @@ class DeathDistPoint:
 
     steps: int
     position_counts: dict[int, int]  # bucket -> count
+
+
+@dataclass
+class XPosProgressPoint:
+    """X position progress at a single time point."""
+
+    steps: int
+    avg_x_pos: float
+    max_x_pos: int
+    episode_count: int
 
 
 def level_sort_key(level: str) -> tuple[int, int]:
@@ -493,6 +504,77 @@ def load_difficulty_ranges(checkpoint_dir: str) -> dict[str, list[tuple[int, int
         }
     except Exception:
         return {}
+
+
+def aggregate_xpos_progress_direct(
+    checkpoint_dir: str,
+    step_bucket_size: int = 10000,
+) -> dict[str, list[XPosProgressPoint]]:
+    """Aggregate X position progress over time per level directly from files.
+
+    Args:
+        checkpoint_dir: Path to checkpoint directory.
+        step_bucket_size: Size of time buckets in steps.
+
+    Returns:
+        Dict mapping level to list of XPosProgressPoint (sorted by steps).
+    """
+    try:
+        columns = query_workers(checkpoint_dir, "SELECT * FROM workers LIMIT 0").columns
+    except Exception:
+        return {}
+
+    # Need x_pos column
+    x_pos_cols = [c for c in ["x_pos", "best_x"] if c in columns]
+    if not x_pos_cols:
+        return {}
+
+    level_expr = _get_level_expr(columns)
+    x_pos_expr = f"COALESCE({x_pos_cols[0]}, 0)"
+
+    try:
+        result = query_workers(
+            checkpoint_dir,
+            f"""
+            SELECT
+                {level_expr} AS level,
+                (steps // {step_bucket_size}) * {step_bucket_size} AS step_bucket,
+                AVG({x_pos_expr}) AS avg_x_pos,
+                MAX({x_pos_expr}) AS max_x_pos,
+                COUNT(*) AS episode_count
+            FROM workers
+            WHERE {level_expr} IS NOT NULL
+              AND {level_expr} != '?'
+              AND {x_pos_expr} > 0
+              AND {x_pos_expr} <= {MAX_VALID_X_POS}
+            GROUP BY level, step_bucket
+            ORDER BY level, step_bucket
+        """,
+        ).df()
+    except Exception:
+        return {}
+
+    xpos_data: dict[str, list[XPosProgressPoint]] = {}
+    levels = result["level"].values
+    buckets = result["step_bucket"].values
+    avg_x = result["avg_x_pos"].values
+    max_x = result["max_x_pos"].values
+    counts = result["episode_count"].values
+
+    for level, bucket, avg, mx, cnt in zip(levels, buckets, avg_x, max_x, counts, strict=False):
+        level = str(level)
+        if level not in xpos_data:
+            xpos_data[level] = []
+        xpos_data[level].append(
+            XPosProgressPoint(
+                steps=int(bucket),
+                avg_x_pos=float(avg),
+                max_x_pos=int(mx),
+                episode_count=int(cnt),
+            )
+        )
+
+    return xpos_data
 
 
 def aggregate_death_distribution_direct(

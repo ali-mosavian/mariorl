@@ -7,6 +7,9 @@ from plotly.subplots import make_subplots
 
 from mario_rl.dashboard.chart_helpers import COLORS
 from mario_rl.dashboard.chart_helpers import DARK_LAYOUT
+from mario_rl.dashboard.chart_helpers import RAW_DATA_OPACITY
+from mario_rl.dashboard.chart_helpers import apply_smoothing
+from mario_rl.dashboard.chart_helpers import hex_to_rgba
 
 
 def _detect_model_type(df: pd.DataFrame) -> str:
@@ -150,28 +153,80 @@ def _render_progress_timeline(df: pd.DataFrame) -> None:
     """Render progress timeline charts."""
     fig = make_subplots(rows=1, cols=2, subplot_titles=("Average Reward", "Learning Rate"))
 
+    smoothing = st.session_state.get("chart_smoothing", 0.0)
+
     if "avg_reward" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["avg_reward"],
-                fill="tozeroy",
-                line={"color": COLORS["green"]},
-            ),
-            row=1,
-            col=1,
-        )
+        if smoothing > 0:
+            # Raw data (faded)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["avg_reward"],
+                    fill="tozeroy",
+                    line={"color": hex_to_rgba(COLORS["green"], RAW_DATA_OPACITY)},
+                    showlegend=False,
+                    hoverinfo="skip",
+                ),
+                row=1,
+                col=1,
+            )
+            # Smoothed data
+            y_smooth = apply_smoothing(df["avg_reward"], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=y_smooth,
+                    line={"color": COLORS["green"]},
+                ),
+                row=1,
+                col=1,
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["avg_reward"],
+                    fill="tozeroy",
+                    line={"color": COLORS["green"]},
+                ),
+                row=1,
+                col=1,
+            )
 
     if "learning_rate" in df.columns:
-        fig.add_trace(
-            go.Scatter(
-                x=df["elapsed_min"],
-                y=df["learning_rate"],
-                line={"color": COLORS["mauve"]},
-            ),
-            row=1,
-            col=2,
-        )
+        # Learning rate typically doesn't need smoothing but apply for consistency
+        if smoothing > 0:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["learning_rate"],
+                    line={"color": hex_to_rgba(COLORS["mauve"], RAW_DATA_OPACITY)},
+                    showlegend=False,
+                    hoverinfo="skip",
+                ),
+                row=1,
+                col=2,
+            )
+            y_smooth = apply_smoothing(df["learning_rate"], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=y_smooth,
+                    line={"color": COLORS["mauve"]},
+                ),
+                row=1,
+                col=2,
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=df["elapsed_min"],
+                    y=df["learning_rate"],
+                    line={"color": COLORS["mauve"]},
+                ),
+                row=1,
+                col=2,
+            )
 
     fig.update_layout(
         height=250,
