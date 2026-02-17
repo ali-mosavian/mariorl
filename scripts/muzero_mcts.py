@@ -97,7 +97,10 @@ class Config:
     batch_size: int = 256
     lr: float = 1e-3
     weight_decay: float = 0.1
-    emu_every: int = 2  # run emulator round every N rounds (1 = always emulator)
+    emu_every: int = 2  # legacy: fixed modulo schedule (ignored when adaptive)
+    vs_tolerance: float = 200.0  # |V_pred - V_actual| within this = "close"
+    min_emu_frac: float = 0.2   # always keep this fraction of rounds as emulator
+    warmup_rounds: int = 2      # always emulator for first N rounds
     buffer_size: int = 50000
     dropout: float = 0.1
     action_history_len: int = 12
@@ -193,6 +196,74 @@ class TrainStats:
     epochs: int = 0
     val_loss: float = 0.0
     stopped_early: bool = False
+
+
+@dataclass
+class AdaptiveScheduler:
+    """Gradually shifts from emulator to dynamics rounds based on V(s) accuracy.
+
+    Tracks the fraction of V(s) predictions that fall within ``tolerance`` of
+    the actual Monte-Carlo return (computed during emulator rounds only).
+    This *fraction_close* metric is mapped to a dynamics probability via a
+    linear ramp:
+
+        dyn_prob = clamp((frac_close - warmup_threshold) / (1 - warmup_threshold),
+                         0, max_dyn_frac)
+
+    The first ``warmup_rounds`` rounds are always emulator, and a minimum
+    ``1 - max_dyn_frac`` fraction of rounds remain emulator so the replay
+    buffer keeps receiving ground-truth data.
+    """
+
+    tolerance: float = 200.0
+    warmup_rounds: int = 2
+    warmup_threshold: float = 0.3
+    max_dyn_frac: float = 0.8
+    window_size: int = 500
+    _preds: list[float] = field(default_factory=list)
+    _actuals: list[float] = field(default_factory=list)
+
+    # ── Public API ──────────────────────────────────────────────
+
+    def record(self, predictions: list[float], actuals: list[float]) -> None:
+        """Append V(s) prediction/actual pairs from an emulator round."""
+        self._preds.extend(predictions)
+        self._actuals.extend(actuals)
+        if len(self._preds) > self.window_size:
+            self._preds = self._preds[-self.window_size :]
+            self._actuals = self._actuals[-self.window_size :]
+
+    @property
+    def fraction_close(self) -> float:
+        """Fraction of stored predictions within ``tolerance`` of actual."""
+        n = len(self._preds)
+        if n == 0:
+            return 0.0
+        close = sum(
+            1 for p, a in zip(self._preds, self._actuals)
+            if abs(p - a) <= self.tolerance
+        )
+        return close / n
+
+    @property
+    def dynamics_probability(self) -> float:
+        """Current probability of choosing a dynamics round."""
+        fc = self.fraction_close
+        if fc <= self.warmup_threshold:
+            return 0.0
+        raw = (fc - self.warmup_threshold) / (1.0 - self.warmup_threshold)
+        return min(raw, self.max_dyn_frac)
+
+    def should_use_dynamics(
+        self, round_idx: int, rng: np.random.Generator,
+    ) -> bool:
+        """Decide whether ``round_idx`` should be a dynamics round."""
+        if round_idx < self.warmup_rounds:
+            return False
+        dp = self.dynamics_probability
+        if dp <= 0.0:
+            return False
+        return float(rng.random()) < dp
 
 
 def print_vs_histogram(
@@ -1463,13 +1534,31 @@ def train_muzero(
     if len(buffer) < cfg.batch_size:
         return stats
 
-    batches_per_epoch = max(1, len(buffer) // cfg.batch_size)
-    train_epochs = max(cfg.min_train_epochs, min(cfg.max_train_epochs, len(buffer) // cfg.batch_size))
+    # Train/val split
+    n = len(buffer)
+    all_indices = np.arange(n)
+    np.random.shuffle(all_indices)
+    n_val = max(1, int(n * cfg.val_fraction))
+    val_indices = all_indices[:n_val]
+    train_indices = all_indices[n_val:]
 
-    for epoch in range(train_epochs):
+    batches_per_epoch = max(1, len(train_indices) // cfg.batch_size)
+    train_epochs = max(cfg.min_train_epochs, min(cfg.max_train_epochs, len(train_indices) // cfg.batch_size))
+    best_val = float("inf")
+    epochs_no_improve = 0
+
+    epoch_bar = tqdm(
+        range(train_epochs), desc="epochs", disable=tqdm_disable, leave=False,
+    )
+    for epoch in epoch_bar:
+        # --- Training pass ---
+        networks.train()
         total_pl, total_vl, total_dl, total_tl, n_b = 0.0, 0.0, 0.0, 0.0, 0
-        for _ in tqdm(range(batches_per_epoch), disable=tqdm_disable):
-            idx = buffer.sample_indices(cfg.batch_size)
+        batch_bar = tqdm(
+            range(batches_per_epoch), desc=f"  ep{epoch}", disable=tqdm_disable, leave=False,
+        )
+        for _ in batch_bar:
+            idx = np.random.choice(train_indices, size=cfg.batch_size, replace=True)
             batch = buffer.make_muzero_batch(idx, device, cfg.chunk_size)
             pl, vl, dl, tl = networks.compute_loss(batch)
 
@@ -1484,6 +1573,8 @@ def train_muzero(
             total_tl += float(tl.item())
             n_b += 1
 
+            batch_bar.set_postfix(loss=f"{float(tl.item()):.3f}")
+
             if progress_cb is not None and n_b % 10 == 0:
                 progress_cb(epoch, n_b, float(tl.item()), float(pl.item()))
 
@@ -1493,6 +1584,37 @@ def train_muzero(
             stats.total_loss = total_tl / n_b
             stats.batches += n_b
         stats.epochs += 1
+
+        # --- Validation pass ---
+        networks.eval()
+        val_batches = max(1, n_val // cfg.batch_size)
+        val_total = 0.0
+        val_n = 0
+        with torch.no_grad():
+            for _ in range(val_batches):
+                vi = np.random.choice(val_indices, size=min(cfg.batch_size, n_val), replace=True)
+                vbatch = buffer.make_muzero_batch(vi, device, cfg.chunk_size)
+                _, _, _, vl_t = networks.compute_loss(vbatch)
+                val_total += float(vl_t.item())
+                val_n += 1
+        if val_n > 0:
+            stats.val_loss = val_total / val_n
+
+        epoch_bar.set_postfix(
+            train=f"{stats.total_loss:.3f}",
+            val=f"{stats.val_loss:.3f}",
+            best=f"{min(best_val, stats.val_loss):.3f}",
+        )
+
+        # Early stopping
+        if stats.val_loss < best_val:
+            best_val = stats.val_loss
+            epochs_no_improve = 0
+        else:
+            epochs_no_improve += 1
+        if epochs_no_improve >= cfg.patience and epoch >= cfg.min_train_epochs:
+            stats.stopped_early = True
+            break
 
     return stats
 
@@ -1530,7 +1652,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--buffer-size", type=int, default=50000)
     parser.add_argument("--emu-every", type=int, default=2,
-                        help="Run emulator round every N rounds (1=always)")
+                        help="(legacy) Fixed modulo schedule; ignored when adaptive scheduling is active")
+    parser.add_argument("--vs-tolerance", type=float, default=200.0,
+                        help="V(s) error tolerance for 'close' classification")
+    parser.add_argument("--min-emu-frac", type=float, default=0.2,
+                        help="Minimum fraction of rounds that stay emulator (0.0-1.0)")
+    parser.add_argument("--warmup-rounds", type=int, default=2,
+                        help="Always use emulator for the first N rounds")
     parser.add_argument("--weight-decay", type=float, default=0.1)
     parser.add_argument("--device", type=str, default="cuda")
     parser.add_argument("--seed", type=int, default=42)
@@ -1566,6 +1694,9 @@ def main() -> None:
         lr=args.lr,
         buffer_size=args.buffer_size,
         emu_every=args.emu_every,
+        vs_tolerance=args.vs_tolerance,
+        min_emu_frac=args.min_emu_frac,
+        warmup_rounds=args.warmup_rounds,
         weight_decay=args.weight_decay,
         seed=args.seed,
     )
@@ -1612,12 +1743,20 @@ def main() -> None:
         )
         print()
 
+    scheduler = AdaptiveScheduler(
+        tolerance=cfg.vs_tolerance,
+        warmup_rounds=cfg.warmup_rounds,
+        warmup_threshold=0.3,
+        max_dyn_frac=1.0 - cfg.min_emu_frac,
+        window_size=500,
+    )
+    sched_rng = np.random.default_rng(cfg.seed + 999)
+
     vs_history: list[dict] = []
     total_start = time.perf_counter()
     with dash_ctx:
         for round_idx in range(cfg.rounds):
-            # Interleave: use emulator every emu_every rounds (and always round 0)
-            use_network = round_idx > 0 and (round_idx % cfg.emu_every != 0)
+            use_network = scheduler.should_use_dynamics(round_idx, sched_rng)
             round_start = time.perf_counter()
             round_stats: list[RunStats] = []
             round_flags = 0
@@ -1625,8 +1764,14 @@ def main() -> None:
             round_samples = 0
             round_env_steps = 0
 
+            mode_str = "dynamics" if use_network else "emulator"
+            fc = scheduler.fraction_close
+            dp = scheduler.dynamics_probability
             if not use_tui:
-                print(f"--- Round {round_idx + 1}/{cfg.rounds} (network_guidance={use_network}) ---")
+                print(
+                    f"--- Round {round_idx + 1}/{cfg.rounds} ({mode_str}, "
+                    f"dyn_prob={dp * 100:.0f}%, frac_close={fc * 100:.0f}%) ---"
+                )
             for li, level in enumerate(levels):
                 per_level_seed = cfg.seed + round_idx * 1000 + li * 17
                 level_cfg = Config(
@@ -1654,6 +1799,11 @@ def main() -> None:
                         f"samples={stats.generated_samples:4d} t={stats.elapsed_s:6.2f}s"
                     )
 
+            # Feed V(s) data from emulator rounds into the adaptive scheduler
+            if not use_network:
+                for s in round_stats:
+                    scheduler.record(s.value_predictions, s.value_actuals)
+
             train_stats = train_muzero(
                 cfg, networks, optimizer, buffer, device,
                 tqdm_disable=use_tui,
@@ -1662,6 +1812,8 @@ def main() -> None:
             round_elapsed = time.perf_counter() - round_start
             avg_best_x = float(np.mean(round_best_x)) if round_best_x else 0.0
             env_s = round_env_steps / max(1e-6, round_elapsed)
+            fc = scheduler.fraction_close
+            dp = scheduler.dynamics_probability
             if use_tui and dashboard is not None:
                 dashboard.update_training(
                     round_idx + 1,
@@ -1670,12 +1822,15 @@ def main() -> None:
                     env_s, train_stats.policy_loss, train_stats.value_loss,
                     train_stats.total_loss, train_stats.val_loss,
                     train_stats.epochs, train_stats.batches, train_stats.stopped_early,
+                    fraction_close=fc,
+                    dynamics_prob=dp,
                 )
             if not use_tui:
                 print(
                     f"Round summary: flags={round_flags}/{len(levels)} avg_best_x={avg_best_x:.1f} "
                     f"buffer={len(buffer)} new_samples={round_samples} env_steps={round_env_steps} "
-                    f"({env_s:.0f} env_steps/s)"
+                    f"({env_s:.0f} env_steps/s) "
+                    f"frac_close={fc * 100:.0f}% dyn_prob={dp * 100:.0f}%"
                 )
                 early_str = " (early stop)" if train_stats.stopped_early else ""
                 print(

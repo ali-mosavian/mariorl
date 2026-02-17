@@ -196,6 +196,8 @@ class Dashboard:
         self.epochs = 0
         self.batches = 0
         self.early_stop = False
+        self.fraction_close = 0.0
+        self.dynamics_prob = 0.0
         self.status_msg = ""
 
         # Adaptive error scale
@@ -326,6 +328,8 @@ class Dashboard:
         epochs: int,
         batches: int,
         early_stop: bool,
+        fraction_close: float = 0.0,
+        dynamics_prob: float = 0.0,
     ) -> None:
         self.round_idx = round_idx
         self.mode = mode
@@ -341,6 +345,8 @@ class Dashboard:
         self.epochs = epochs
         self.batches = batches
         self.early_stop = early_stop
+        self.fraction_close = fraction_close
+        self.dynamics_prob = dynamics_prob
         self._full_redraw()
 
     def set_status(self, msg: str) -> None:
@@ -499,14 +505,24 @@ class Dashboard:
             )
             buf.append(_mv(sy + 1, 2) + line1 + CLR_LINE)
 
-        # Line 2: losses
+        # Line 2: losses + adaptive scheduler
         if sy + 2 < max_h:
             early = " (early)" if self.early_stop else ""
+            fc_pct = self.fraction_close * 100
+            dp_pct = self.dynamics_prob * 100
+            # Color the dyn_prob: green when high, dim when low
+            if dp_pct > 50:
+                dp_color = _fg(*GOOD_RGB)
+            elif dp_pct > 0:
+                dp_color = _fg(*TITLE_RGB)
+            else:
+                dp_color = _fg(*DIM_RGB)
             line2 = (
                 f"{_fg(*TITLE_RGB)}"
                 f"pol={self.policy_loss:.3f} val={self.value_loss:.3f} "
                 f"tot={self.total_loss:.3f} v_l={self.val_loss:.3f} "
                 f"ep={self.epochs} bat={self.batches}{early}"
+                f"  {dp_color}fc={fc_pct:.0f}% dyn={dp_pct:.0f}%"
                 f"{RST}"
             )
             buf.append(_mv(sy + 2, 2) + line2 + CLR_LINE)
