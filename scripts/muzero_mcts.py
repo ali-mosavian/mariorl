@@ -63,11 +63,6 @@ DEFAULT_ROLLOUT_WEIGHTS = np.array([0.02, 0.20, 0.25, 0.20, 0.25, 0.06, 0.02], d
 NES_HEIGHT = 240
 NES_WIDTH = 256
 
-def symlog_np(x: float) -> float:
-    """Symlog for plain Python floats (data generation, no torch)."""
-    sign = 1.0 if x >= 0 else -1.0
-    return sign * math.log1p(abs(x))
-
 
 @dataclass(frozen=True)
 class Config:
@@ -1006,9 +1001,9 @@ class MuZeroMCTS:
         with torch.no_grad():
             lat_t = torch.from_numpy(latent[None, ...]).to(self.device, dtype=torch.float32)
             gru_t = torch.from_numpy(gru_hidden[None, ...]).to(self.device, dtype=torch.float32)
-            logits, value = self.networks.prediction(lat_t, gru_t)
+            logits, value_real = self.networks.predict_real(lat_t, gru_t)
             probs = F.softmax(logits, dim=-1)[0].cpu().numpy().astype(np.float32)
-            return probs, float(value[0].item())
+            return probs, float(value_real[0].item())
 
     # --- Emulator-based chunk execution (only for commits + training data) ---
 
@@ -1427,8 +1422,8 @@ class MuZeroMCTS:
 
                     if use_network and self.networks is not None:
                         _, child_value = self._predict(child_lat, child_gru)
-                        child.x_pos = root_x + int(child_value * 200.0)
-                        leaf_value = float(child_value) * 200.0
+                        child.x_pos = root_x + int(child_value)
+                        leaf_value = float(child_value)
                         if is_terminal:
                             leaf_value = -100.0
                     else:
