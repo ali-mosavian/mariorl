@@ -87,13 +87,11 @@ class Config:
     rounds: int = 4
     min_train_epochs: int = 2
     max_train_epochs: int = 20
-    patience: int = 25
-    val_fraction: float = 0.1
     batch_size: int = 256
     lr: float = 1e-3
     weight_decay: float = 0.1
     emu_every: int = 2  # legacy: fixed modulo schedule (ignored when adaptive)
-    vs_tolerance: float = 200.0  # |V_pred - V_actual| within this = "close"
+    vs_tolerance: float = 0.3    # relative error |pred-actual|/|actual| threshold
     min_emu_frac: float = 0.2   # always keep this fraction of rounds as emulator
     warmup_rounds: int = 2      # always emulator for first N rounds
     buffer_size: int = 50000
@@ -189,8 +187,6 @@ class TrainStats:
     total_loss: float = 0.0
     batches: int = 0
     epochs: int = 0
-    val_loss: float = 0.0
-    stopped_early: bool = False
 
 
 @dataclass
@@ -210,7 +206,7 @@ class AdaptiveScheduler:
     buffer keeps receiving ground-truth data.
     """
 
-    tolerance: float = 200.0
+    tolerance: float = 0.3
     warmup_rounds: int = 2
     warmup_threshold: float = 0.3
     max_dyn_frac: float = 0.8
@@ -230,13 +226,16 @@ class AdaptiveScheduler:
 
     @property
     def fraction_close(self) -> float:
-        """Fraction of stored predictions within ``tolerance`` of actual."""
+        """Fraction of predictions within ``tolerance`` relative error of actual.
+
+        Uses normalised error: |pred - actual| / max(|actual|, 1) <= tolerance.
+        """
         n = len(self._preds)
         if n == 0:
             return 0.0
         close = sum(
             1 for p, a in zip(self._preds, self._actuals)
-            if abs(p - a) <= self.tolerance
+            if abs(p - a) / max(abs(a), 1.0) <= self.tolerance
         )
         return close / n
 
@@ -264,11 +263,14 @@ class AdaptiveScheduler:
 def print_vs_histogram(
     all_stats: list[dict],
     num_bins: int = 12,
-    bar_width: int = 40,
+    bar_width: int = 30,
 ) -> None:
-    """Print an ASCII histogram of V(s) predicted vs actual, binned by x position.
+    """Print a compact ASCII histogram of V(s) predicted vs actual, binned by x position.
 
-    Each bin shows predicted (▓) and actual (░) mean values side by side.
+    Uses overlaid shade characters on a single line per bin:
+      ▒ = shared region (both pred and actual reach here)
+      ▓ = pred-only excess (overprediction)
+      ░ = actual-only excess (underprediction)
     """
     if not all_stats:
         return
@@ -295,7 +297,6 @@ def print_vs_histogram(
 
     bin_preds: list[float] = []
     bin_actuals: list[float] = []
-    bin_labels: list[str] = []
     bin_counts: list[int] = []
 
     for i in range(num_bins):
@@ -308,36 +309,34 @@ def print_vs_histogram(
         else:
             bin_preds.append(0.0)
             bin_actuals.append(0.0)
-        bin_labels.append(f"x{int(edges[i]):>5d}")
 
-    all_vals = [abs(v) for v in bin_preds + bin_actuals if v != 0.0]
-    max_abs = max(all_vals) if all_vals else 1.0
+    max_val = max(
+        (abs(v) for v in bin_preds + bin_actuals if v != 0.0),
+        default=1.0,
+    )
 
-    print(f"  V(s) by position (n={len(positions)}):")
-    print(f"  {'pos':>8s}  {'pred':>8s} {'actual':>8s} {'n':>4s}  histogram")
-    print(f"  {'':>8s}  {'':>8s} {'':>8s} {'':>4s}  {'|':>{bar_width // 2}}{'':>{bar_width // 2}}")
+    mae = float(np.mean(np.abs(pred_arr - actual_arr)))
+    print(f"  V(s) by x-pos (n={len(positions)}, mae={mae:.0f})  ▒=both ▓=pred ░=actual")
 
     for i in range(num_bins):
         if bin_counts[i] == 0:
             continue
         p, a = bin_preds[i], bin_actuals[i]
+        p_len = int(abs(p) / max_val * bar_width)
+        a_len = int(abs(a) / max_val * bar_width)
+        p_len = max(0, min(bar_width, p_len))
+        a_len = max(0, min(bar_width, a_len))
 
-        def _bar(val: float, ch: str) -> str:
-            length = int(abs(val) / max_abs * (bar_width // 2))
-            length = max(0, min(bar_width // 2, length))
-            if val >= 0:
-                left = " " * (bar_width // 2)
-                right = ch * length + " " * (bar_width // 2 - length)
-            else:
-                pad = bar_width // 2 - length
-                left = " " * pad + ch * length
-                right = " " * (bar_width // 2)
-            return left + "|" + right
+        shared = min(p_len, a_len)
+        bar = "▒" * shared
+        if p_len > a_len:
+            bar += "▓" * (p_len - a_len)
+        elif a_len > p_len:
+            bar += "░" * (a_len - p_len)
+        bar += " " * (bar_width - len(bar))
 
-        p_bar = _bar(p, "▓")
-        a_bar = _bar(a, "░")
-        print(f"  {bin_labels[i]:>8s}  {p:>8.1f} {a:>8.1f} {bin_counts[i]:>4d}  P{p_bar}")
-        print(f"  {'':>8s}  {'':>8s} {'':>8s} {'':>4s}  A{a_bar}")
+        x_label = int(edges[i])
+        print(f"  x{x_label:>5d} {bin_counts[i]:>4d}  {bar}  {p:>7.0f}/{a:>7.0f}")
 
 
 class FrameProcessor(nn.Module):
@@ -1221,34 +1220,44 @@ class MuZeroMCTS:
     ) -> None:
         """Compute retroactive MC returns and add samples to replay buffer.
 
-        Each segment (split at backtrack points) gets its own backward pass:
-          G_i = chunk_return_i + gamma^k * G_{i+1}
-        where G_N = 0 at the end of each segment and k = chunk_size.
+        Only the final segment of flag-reaching runs is added to the buffer,
+        giving the value head a clean signal: "from state s on a successful
+        path, the discounted return is G."  Backtrack segments and non-flag
+        runs are discarded from training but still recorded for V(s)
+        diagnostics.
 
-        Also records V(s) predictions vs actual returns for diagnostics.
+        MC return formula per segment:
+          G_i = chunk_return_i + gamma^k * G_{i+1},  G_N = 0
         """
         gamma = self.cfg.discount
         k = self.cfg.chunk_size
         gamma_k = gamma ** k
 
-        for segment in self.pending_segments:
+        # Determine which segment to add to the buffer:
+        # only the last segment of a flag-reaching run (the successful path).
+        add_segment_idx = len(self.pending_segments) - 1 if self.flag else -1
+
+        for seg_idx, segment in enumerate(self.pending_segments):
             if not segment:
                 continue
+
+            add_to_buffer = seg_idx == add_segment_idx
 
             mc_return = 0.0
             for i in reversed(range(len(segment))):
                 ps = segment[i]
                 mc_return = ps.chunk_return + gamma_k * mc_return
 
-                buffer.add(TransitionSample(
-                    obs=ps.obs,
-                    action_history=ps.action_history,
-                    actions=ps.actions,
-                    rewards=ps.rewards,
-                    dones=ps.dones,
-                    policy_target=ps.policy_target,
-                    value_target=mc_return,
-                ))
+                if add_to_buffer:
+                    buffer.add(TransitionSample(
+                        obs=ps.obs,
+                        action_history=ps.action_history,
+                        actions=ps.actions,
+                        rewards=ps.rewards,
+                        dones=ps.dones,
+                        policy_target=ps.policy_target,
+                        value_target=mc_return,
+                    ))
 
                 stats.value_predictions.append(ps.predicted_value)
                 stats.value_actuals.append(mc_return)
@@ -1522,6 +1531,11 @@ def train_muzero(
     tqdm_disable: bool = False,
     progress_cb: Callable[[int, int, float, float], None] | None = None,
 ) -> TrainStats:
+    """Train on the full replay buffer for a fixed number of epochs.
+
+    No validation split or early stopping — with flag-only traces on a
+    fixed level set, we *want* the model to memorize the value curves.
+    """
     from tqdm import tqdm
 
     networks.train()
@@ -1529,31 +1543,25 @@ def train_muzero(
     if len(buffer) < cfg.batch_size:
         return stats
 
-    # Train/val split
     n = len(buffer)
-    all_indices = np.arange(n)
-    np.random.shuffle(all_indices)
-    n_val = max(1, int(n * cfg.val_fraction))
-    val_indices = all_indices[:n_val]
-    train_indices = all_indices[n_val:]
-
-    batches_per_epoch = max(1, len(train_indices) // cfg.batch_size)
-    train_epochs = max(cfg.min_train_epochs, min(cfg.max_train_epochs, len(train_indices) // cfg.batch_size))
-    best_val = float("inf")
-    epochs_no_improve = 0
+    indices = np.arange(n)
+    batches_per_epoch = max(1, n // cfg.batch_size)
+    train_epochs = max(cfg.min_train_epochs, min(cfg.max_train_epochs, batches_per_epoch))
 
     epoch_bar = tqdm(
         range(train_epochs), desc="epochs", disable=tqdm_disable, leave=False,
     )
     for epoch in epoch_bar:
-        # --- Training pass ---
-        networks.train()
+        np.random.shuffle(indices)
         total_pl, total_vl, total_dl, total_tl, n_b = 0.0, 0.0, 0.0, 0.0, 0
         batch_bar = tqdm(
             range(batches_per_epoch), desc=f"  ep{epoch}", disable=tqdm_disable, leave=False,
         )
-        for _ in batch_bar:
-            idx = np.random.choice(train_indices, size=cfg.batch_size, replace=True)
+        for bi in batch_bar:
+            start = (bi * cfg.batch_size) % n
+            idx = indices[start:start + cfg.batch_size]
+            if len(idx) < cfg.batch_size:
+                idx = np.concatenate([idx, indices[:cfg.batch_size - len(idx)]])
             batch = buffer.make_muzero_batch(idx, device, cfg.chunk_size)
             pl, vl, dl, tl = networks.compute_loss(batch)
 
@@ -1580,36 +1588,7 @@ def train_muzero(
             stats.batches += n_b
         stats.epochs += 1
 
-        # --- Validation pass ---
-        networks.eval()
-        val_batches = max(1, n_val // cfg.batch_size)
-        val_total = 0.0
-        val_n = 0
-        with torch.no_grad():
-            for _ in range(val_batches):
-                vi = np.random.choice(val_indices, size=min(cfg.batch_size, n_val), replace=True)
-                vbatch = buffer.make_muzero_batch(vi, device, cfg.chunk_size)
-                _, _, _, vl_t = networks.compute_loss(vbatch)
-                val_total += float(vl_t.item())
-                val_n += 1
-        if val_n > 0:
-            stats.val_loss = val_total / val_n
-
-        epoch_bar.set_postfix(
-            train=f"{stats.total_loss:.3f}",
-            val=f"{stats.val_loss:.3f}",
-            best=f"{min(best_val, stats.val_loss):.3f}",
-        )
-
-        # Early stopping
-        if stats.val_loss < best_val:
-            best_val = stats.val_loss
-            epochs_no_improve = 0
-        else:
-            epochs_no_improve += 1
-        if epochs_no_improve >= cfg.patience and epoch >= cfg.min_train_epochs:
-            stats.stopped_early = True
-            break
+        epoch_bar.set_postfix(loss=f"{stats.total_loss:.3f}")
 
     return stats
 
@@ -1641,15 +1620,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-tree-nodes", type=int, default=2000)
     parser.add_argument("--min-train-epochs", type=int, default=2)
     parser.add_argument("--max-train-epochs", type=int, default=20)
-    parser.add_argument("--patience", type=int, default=25)
-    parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--buffer-size", type=int, default=50000)
     parser.add_argument("--emu-every", type=int, default=2,
                         help="(legacy) Fixed modulo schedule; ignored when adaptive scheduling is active")
-    parser.add_argument("--vs-tolerance", type=float, default=200.0,
-                        help="V(s) error tolerance for 'close' classification")
+    parser.add_argument("--vs-tolerance", type=float, default=0.3,
+                        help="Relative V(s) error tolerance (0.3 = within 30%%)")
     parser.add_argument("--min-emu-frac", type=float, default=0.2,
                         help="Minimum fraction of rounds that stay emulator (0.0-1.0)")
     parser.add_argument("--warmup-rounds", type=int, default=2,
@@ -1683,8 +1660,6 @@ def main() -> None:
         rounds=args.rounds,
         min_train_epochs=args.min_train_epochs,
         max_train_epochs=args.max_train_epochs,
-        patience=args.patience,
-        val_fraction=args.val_fraction,
         batch_size=args.batch_size,
         lr=args.lr,
         buffer_size=args.buffer_size,
@@ -1773,7 +1748,7 @@ def main() -> None:
                     **{**cfg.__dict__, "seed": per_level_seed},
                 )
                 adapter = MarioEnvAdapter(level_cfg, level)
-                mcts = MuZeroMCTS(level_cfg, adapter, networks if use_network else None, device)
+                mcts = MuZeroMCTS(level_cfg, adapter, networks, device)
                 stats = mcts.run(buffer=buffer, use_network=use_network)
                 adapter.close()
 
@@ -1793,6 +1768,17 @@ def main() -> None:
                         f"committed={stats.committed:4d} env_steps={stats.env_steps:6d} "
                         f"samples={stats.generated_samples:4d} t={stats.elapsed_s:6.2f}s"
                     )
+
+            # Accumulate V(s) diagnostics for the histogram
+            for stats, level in zip(round_stats, levels):
+                if stats.value_predictions and stats.value_actuals:
+                    vs_history.append({
+                        "round": round_idx + 1,
+                        "level": f"{level[0]}-{level[1]}",
+                        "preds": stats.value_predictions[:],
+                        "actuals": stats.value_actuals[:],
+                        "positions": stats.value_positions[:],
+                    })
 
             # Feed V(s) data from emulator rounds into the adaptive scheduler
             if not use_network:
@@ -1815,8 +1801,8 @@ def main() -> None:
                     "dynamics" if use_network else "emulator",
                     round_flags, avg_best_x, len(buffer), round_samples,
                     env_s, train_stats.policy_loss, train_stats.value_loss,
-                    train_stats.total_loss, train_stats.val_loss,
-                    train_stats.epochs, train_stats.batches, train_stats.stopped_early,
+                    train_stats.total_loss, 0.0,
+                    train_stats.epochs, train_stats.batches, False,
                     fraction_close=fc,
                     dynamics_prob=dp,
                 )
@@ -1827,11 +1813,10 @@ def main() -> None:
                     f"({env_s:.0f} env_steps/s) "
                     f"frac_close={fc * 100:.0f}% dyn_prob={dp * 100:.0f}%"
                 )
-                early_str = " (early stop)" if train_stats.stopped_early else ""
                 print(
                     f"  train: policy_loss={train_stats.policy_loss:.4f} value_loss={train_stats.value_loss:.4f} "
-                    f"total_loss={train_stats.total_loss:.4f} val_loss={train_stats.val_loss:.4f} "
-                    f"epochs={train_stats.epochs} batches={train_stats.batches}{early_str}"
+                    f"total_loss={train_stats.total_loss:.4f} "
+                    f"epochs={train_stats.epochs} batches={train_stats.batches}"
                 )
             round_vs = [h for h in vs_history if h["round"] == round_idx + 1]
             if round_vs and not use_tui:
