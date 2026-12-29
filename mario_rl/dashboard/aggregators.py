@@ -4,15 +4,17 @@ Queries CSV + Parquet files directly via DuckDB for optimal performance.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import duckdb
 import pandas as pd
 
+from mario_rl.core.level_rates import ATTEMPT_FIELDS
 from mario_rl.dashboard.query import get_metrics_dir
 from mario_rl.dashboard.query import query_workers
 
-# Max valid x position in Super Mario Bros (levels are ~3000-3500 px long)
-MAX_VALID_X_POS = 5000
+# Verified 8-1 clears end at x=6009, on page 23.
+MAX_VALID_X_POS = 24 * 256 - 1
 
 
 @dataclass
@@ -30,6 +32,7 @@ class LevelStats:
     avg_speed: float = 0.0
     min_speed: float = 0.0
     max_speed: float = 0.0
+    attributable: bool = True
 
 
 @dataclass
@@ -37,7 +40,7 @@ class ActionDistPoint:
     """Action distribution at a single time point."""
 
     steps: int
-    percentages: list[float]  # 7 or 12 action percentages
+    percentages: list[float]
 
 
 @dataclass
@@ -101,96 +104,99 @@ def _get_level_expr(columns: list[str]) -> str:
     return "'1-1'"  # Default level if no level info
 
 
-def aggregate_level_stats_direct(checkpoint_dir: str) -> dict[str, LevelStats]:
-    """Aggregate level statistics directly from files using DuckDB."""
-    try:
-        # Get columns first to build dynamic query
-        columns = query_workers(checkpoint_dir, "SELECT * FROM workers LIMIT 0").columns
-    except Exception:
-        return {}
-
-    if not columns:
-        return {}
-
-    level_expr = _get_level_expr(columns)
-    speed_expr = "speed" if "speed" in columns else "0"
-
-    # Build best_x expression - prefer x_pos (episode-specific) over best_x_ever (global cumulative)
-    # x_pos is the X position at end of episode, which is level-specific
-    # best_x_ever is a running max across ALL levels, so not useful for per-level stats
-    best_x_cols = [c for c in ["x_pos", "best_x"] if c in columns]
-    if best_x_cols:
-        coalesce_expr = f"COALESCE({', '.join(best_x_cols)}, 0)"
-        best_x_expr = f"MAX(CASE WHEN {coalesce_expr} <= {MAX_VALID_X_POS} THEN {coalesce_expr} ELSE 0 END)"
-    else:
-        best_x_expr = "0"
-
-    # IMPORTANT: deaths/flags are cumulative counters in the CSV, so we need:
-    # 1. MAX per worker (to get final cumulative value)
-    # 2. SUM those maxes across workers
-    deaths_avail = "deaths" in columns
-    flags_avail = "flags" in columns
-
-    try:
-        result = query_workers(
-            checkpoint_dir,
-            f"""
-            WITH per_worker AS (
-                SELECT
-                    {level_expr} AS level,
-                    worker_id,
-                    COUNT(*) AS episodes,
-                    {"MAX(COALESCE(deaths, 0))" if deaths_avail else "0"} AS max_deaths,
-                    {"MAX(COALESCE(flags, 0))" if flags_avail else "0"} AS max_flags,
-                    {best_x_expr} AS best_x,
-                    AVG(COALESCE(reward, 0)) AS avg_reward,
-                    MIN(COALESCE(reward, 0)) AS min_reward,
-                    MAX(COALESCE(reward, 0)) AS max_reward,
-                    AVG(COALESCE({speed_expr}, 0)) AS avg_speed,
-                    MIN(COALESCE({speed_expr}, 0)) AS min_speed,
-                    MAX(COALESCE({speed_expr}, 0)) AS max_speed
-                FROM workers
-                WHERE {level_expr} IS NOT NULL AND {level_expr} != '?'
-                GROUP BY level, worker_id
-            )
-            SELECT
-                level,
-                SUM(episodes) AS episodes,
-                SUM(max_deaths) AS deaths,
-                SUM(max_flags) AS flags,
-                MAX(best_x) AS best_x,
-                AVG(avg_reward) AS avg_reward,
-                MIN(min_reward) AS min_reward,
-                MAX(max_reward) AS max_reward,
-                AVG(avg_speed) AS avg_speed,
-                MIN(min_speed) AS min_speed,
-                MAX(max_speed) AS max_speed
-            FROM per_worker
-            GROUP BY level
-            ORDER BY level
-        """,
-        ).df()
-    except Exception:
-        return {}
-
-    stats: dict[str, LevelStats] = {}
-    for _, row in result.iterrows():
-        level = str(row["level"])
-        stats[level] = LevelStats(
-            level=level,
-            episodes=int(row["episodes"]),
-            deaths=int(row["deaths"]),
-            flags=int(row["flags"]),
-            best_x=int(row["best_x"]),
-            avg_reward=float(row["avg_reward"]),
-            min_reward=float(row["min_reward"]),
-            max_reward=float(row["max_reward"]),
-            avg_speed=float(row["avg_speed"]),
-            min_speed=float(row["min_speed"]),
-            max_speed=float(row["max_speed"]),
+def _on_disk(directory: str) -> duckdb.DuckDBPyRelation:
+    root = Path(directory)
+    if any(root.glob("attempts_*.csv")):
+        # A concurrent flush may end partway through a number or the final boolean.
+        rows = duckdb.read_csv(
+            str(root / "attempts_*.csv"),
+            header=True,
+            auto_detect=False,
+            delimiter=",",
+            columns=dict.fromkeys(ATTEMPT_FIELDS, "VARCHAR"),
+            null_padding=True,
         )
+        # DuckDB can evaluate casts before filtering out an incomplete record.
+        types = {"speed": "DOUBLE", "reward": "DOUBLE", "restored": "BOOLEAN"}
+        projection = ", ".join(f"TRY_CAST({k} AS {types.get(k, 'BIGINT')}) AS {k}" for k in ATTEMPT_FIELDS)
+        return rows.filter("restored IN ('True', 'False')").project(projection)
+    return query_workers(directory, "SELECT * FROM workers")
 
-    return stats
+
+def _in_memory(workers: dict[int, pd.DataFrame]) -> duckdb.DuckDBPyRelation | None:
+    parts = [df.assign(worker_id=wid) for wid, df in workers.items() if not df.empty]
+    return duckdb.from_df(pd.concat(parts, ignore_index=True)) if parts else None
+
+
+def _attempts(source: duckdb.DuckDBPyRelation) -> duckdb.DuckDBPyRelation:
+    cols = source.columns
+    if "restored" in cols:
+        source = source.filter("NOT restored")
+    level = _get_level_expr(cols)
+    # Old distributed logs combined several endings with a snapshot of the worker's next level.
+    attributable = "snapshot_restores" not in cols
+    order = ", ".join(k for k in ("timestamp", "steps", "episodes") if k in cols)
+    x = ", ".join(k for k in ("x_pos", "best_x") if k in cols)
+
+    def column(name: str) -> str:
+        return f"COALESCE({name}, 0)" if name in cols else "0"
+
+    def count(name: str) -> str:
+        if not attributable:
+            return "0"
+        if "episodes" not in cols:
+            return "1" if name == "episodes" else column(name)
+        if name not in cols:
+            return "0"
+        # Difference each worker's counters BEFORE grouping by level or time bucket.
+        value = f"CAST({column(name)} AS BIGINT)"
+        prior = f"LAG({value}, 1, 0) OVER (PARTITION BY worker_id ORDER BY {order})"
+        return f"CASE WHEN {value} < {prior} THEN {value} ELSE {value} - {prior} END"
+
+    return source.project(f"""
+        {level} AS level, {column("steps")} AS steps,
+        {count("episodes")} AS episodes, {count("flags")} AS flags,
+        {count("deaths")} AS deaths, {count("timeouts")} AS timeouts,
+        {f"COALESCE({x}, 0)" if x else "0"} AS x,
+        {column("reward")} AS reward, {column("speed")} AS speed,
+        {attributable} AS attributable
+    """).filter("level IS NOT NULL AND level <> '?' AND (episodes > 0 OR NOT attributable)")
+
+
+def _level_stats(source: duckdb.DuckDBPyRelation) -> dict[str, LevelStats]:
+    rows = (
+        _attempts(source)
+        .aggregate(
+            f"""
+        level, SUM(episodes), SUM(deaths), SUM(flags),
+        MAX(CASE WHEN x BETWEEN 0 AND {MAX_VALID_X_POS} THEN x ELSE 0 END),
+        AVG(reward), MIN(reward), MAX(reward), AVG(speed), MIN(speed), MAX(speed), BOOL_AND(attributable)
+    """,
+            "level",
+        )
+        .order("level")
+    )
+    return {row[0]: LevelStats(*row) for row in rows.fetchall()}
+
+
+def _rates(source: duckdb.DuckDBPyRelation, bucket: int) -> dict[str, list[RatePoint]]:
+    if bucket <= 0:
+        raise ValueError("Bucket size must be positive")
+    rows = (
+        _attempts(source)
+        .filter("attributable")
+        .project(f"*, (steps // {bucket}) * {bucket} AS bucket")
+        .aggregate("level, bucket, SUM(deaths), SUM(flags), SUM(episodes), SUM(timeouts)", "level, bucket")
+        .order("level, bucket")
+    )
+    rates: dict[str, list[RatePoint]] = {}
+    for level, *values in rows.fetchall():
+        rates.setdefault(level, []).append(RatePoint(*values))
+    return rates
+
+
+def aggregate_level_stats_direct(checkpoint_dir: str) -> dict[str, LevelStats]:
+    return _level_stats(_on_disk(checkpoint_dir))
 
 
 def aggregate_action_distribution_direct(
@@ -249,8 +255,7 @@ def aggregate_action_distribution_direct(
         if dist_str and isinstance(dist_str, str):
             try:
                 pcts = [float(p) for p in dist_str.split(",")]
-                # Accept both 7 (SIMPLE_MOVEMENT) and 12 (COMPLEX_MOVEMENT) actions
-                if len(pcts) == 7 or len(pcts) == 12:
+                if len(pcts) in (7, 8, 12):
                     if level not in action_data:
                         action_data[level] = []
                     action_data[level].append(ActionDistPoint(steps=int(steps), percentages=pcts))
@@ -260,221 +265,49 @@ def aggregate_action_distribution_direct(
     return action_data
 
 
-def aggregate_rate_data_direct(
-    checkpoint_dir: str,
-    step_bucket_size: int = 10000,
-) -> dict[str, list[RatePoint]]:
-    """Aggregate death/flag/episode/timeout rate data per level directly from files."""
-    try:
-        columns = query_workers(checkpoint_dir, "SELECT * FROM workers LIMIT 0").columns
-    except Exception:
-        return {}
+def aggregate_rate_data_direct(checkpoint_dir: str, step_bucket_size: int = 10000) -> dict[str, list[RatePoint]]:
+    return _rates(_on_disk(checkpoint_dir), step_bucket_size)
 
-    if not columns:
-        return {}
 
-    level_expr = _get_level_expr(columns)
-
-    deaths_expr = "COALESCE(deaths, 0)" if "deaths" in columns else "0"
-    flags_expr = "COALESCE(flags, 0)" if "flags" in columns else "0"
-    timeouts_expr = "COALESCE(timeouts, 0)" if "timeouts" in columns else "0"
-
-    try:
-        result = query_workers(
-            checkpoint_dir,
-            f"""
-            WITH bucketed AS (
-                SELECT
-                    {level_expr} AS level,
-                    worker_id,
-                    (steps // {step_bucket_size}) * {step_bucket_size} AS step_bucket,
-                    {deaths_expr} AS deaths,
-                    {flags_expr} AS flags,
-                    COALESCE(episodes, 0) AS episodes,
-                    {timeouts_expr} AS timeouts,
-                    ROW_NUMBER() OVER (PARTITION BY worker_id, {level_expr}, (steps // {step_bucket_size}) ORDER BY steps DESC) AS rn
-                FROM workers
-                WHERE {level_expr} IS NOT NULL AND {level_expr} != '?'
-            ),
-            latest_per_worker AS (
-                SELECT
-                    level,
-                    worker_id,
-                    step_bucket,
-                    deaths,
-                    flags,
-                    episodes,
-                    timeouts
-                FROM bucketed
-                WHERE rn = 1
-            ),
-            with_deltas AS (
-                SELECT
-                    level,
-                    worker_id,
-                    step_bucket,
-                    deaths - COALESCE(LAG(deaths) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_deaths,
-                    flags - COALESCE(LAG(flags) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_flags,
-                    episodes - COALESCE(LAG(episodes) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_episodes,
-                    timeouts - COALESCE(LAG(timeouts) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_timeouts
-                FROM latest_per_worker
-            )
-            SELECT
-                level,
-                step_bucket,
-                SUM(CASE WHEN delta_deaths > 0 THEN delta_deaths ELSE 0 END) AS total_deaths,
-                SUM(CASE WHEN delta_flags > 0 THEN delta_flags ELSE 0 END) AS total_flags,
-                SUM(CASE WHEN delta_episodes > 0 THEN delta_episodes ELSE 0 END) AS total_episodes,
-                SUM(CASE WHEN delta_timeouts > 0 THEN delta_timeouts ELSE 0 END) AS total_timeouts
-            FROM with_deltas
-            GROUP BY level, step_bucket
-            ORDER BY level, step_bucket
-        """,
-        ).df()
-    except Exception:
-        return {}
-
-    rate_data: dict[str, list[RatePoint]] = {}
-    levels = result["level"].values
-    buckets = result["step_bucket"].values
-    deaths = result["total_deaths"].values
-    flags = result["total_flags"].values
-    episodes = result["total_episodes"].values
-    timeouts = result["total_timeouts"].values
-
-    for level, bucket, d, f, e, t in zip(levels, buckets, deaths, flags, episodes, timeouts, strict=False):
-        level = str(level)
-        if level not in rate_data:
-            rate_data[level] = []
-        rate_data[level].append(
-            RatePoint(
-                steps=int(bucket),
-                deaths=int(d),
-                flags=int(f),
-                episodes=int(e),
-                timeouts=int(t),
+def _positions(source: duckdb.DuckDBPyRelation | None, kind: str) -> duckdb.DuckDBPyRelation | None:
+    if source is None:
+        return None
+    cols = source.columns
+    if "restored" in cols:
+        # Count every life for practice hotspots, including snapshot retries.
+        positions = source.filter(f"{kind}s > 0").project(f"{_get_level_expr(cols)} AS level, steps, x_pos AS pos")
+    elif f"{kind}_positions" in cols:
+        steps = "steps" if "steps" in cols else "0"
+        positions = (
+            source.project(f"{steps} AS steps, UNNEST(string_split(CAST({kind}_positions AS VARCHAR), '|')) AS entry")
+            .filter("entry LIKE '%:%'")
+            .project(
+                "steps, split_part(entry, ':', 1) AS level, "
+                "TRY_CAST(TRIM(UNNEST(string_split(split_part(entry, ':', 2), ','))) AS INTEGER) AS pos"
             )
         )
+    else:
+        return None
+    return positions.filter(f"pos BETWEEN 1 AND {MAX_VALID_X_POS}")
 
-    return rate_data
+
+def _hotspots(source: duckdb.DuckDBPyRelation | None, kind: str) -> dict[str, dict[int, int]]:
+    positions = _positions(source, kind)
+    if positions is None:
+        return {}
+    rows = positions.project("level, (pos // 25) * 25 AS bucket").aggregate("level, bucket, COUNT(*)", "level, bucket")
+    hotspots: dict[str, dict[int, int]] = {}
+    for level, bucket, count in rows.fetchall():
+        hotspots.setdefault(level, {})[bucket] = count
+    return hotspots
 
 
 def aggregate_death_hotspots_direct(checkpoint_dir: str) -> dict[str, dict[int, int]]:
-    """Aggregate death hotspots directly from files using DuckDB."""
-    try:
-        columns = query_workers(checkpoint_dir, "SELECT * FROM workers LIMIT 0").columns
-    except Exception:
-        return {}
-
-    if "death_positions" not in columns:
-        return {}
-
-    try:
-        result = query_workers(
-            checkpoint_dir,
-            f"""
-            WITH parsed AS (
-                SELECT
-                    split_part(CAST(death_positions AS VARCHAR), ':', 1) AS level,
-                    split_part(CAST(death_positions AS VARCHAR), ':', 2) AS positions_str
-                FROM workers
-                WHERE death_positions IS NOT NULL
-                  AND CAST(death_positions AS VARCHAR) != ''
-                  AND CAST(death_positions AS VARCHAR) LIKE '%:%'
-            ),
-            exploded AS (
-                SELECT
-                    level,
-                    CAST(TRIM(unnest(string_split(positions_str, ','))) AS INTEGER) AS pos
-                FROM parsed
-                WHERE positions_str IS NOT NULL AND positions_str != ''
-            )
-            SELECT
-                level,
-                (pos // 25) * 25 AS bucket,
-                COUNT(*) AS count
-            FROM exploded
-            WHERE pos IS NOT NULL
-              AND pos > 0
-              AND pos <= {MAX_VALID_X_POS}
-            GROUP BY level, bucket
-            ORDER BY level, bucket
-        """,
-        ).df()
-    except Exception:
-        return {}
-
-    hotspots: dict[str, dict[int, int]] = {}
-    levels = result["level"].values
-    buckets = result["bucket"].values
-    counts = result["count"].values
-
-    for level, bucket, count in zip(levels, buckets, counts, strict=False):
-        level = str(level)
-        if level not in hotspots:
-            hotspots[level] = {}
-        hotspots[level][int(bucket)] = int(count)
-
-    return hotspots
+    return _hotspots(_on_disk(checkpoint_dir), "death")
 
 
 def aggregate_timeout_hotspots_direct(checkpoint_dir: str) -> dict[str, dict[int, int]]:
-    """Aggregate timeout hotspots directly from files using DuckDB."""
-    try:
-        columns = query_workers(checkpoint_dir, "SELECT * FROM workers LIMIT 0").columns
-    except Exception:
-        return {}
-
-    if "timeout_positions" not in columns:
-        return {}
-
-    try:
-        result = query_workers(
-            checkpoint_dir,
-            f"""
-            WITH parsed AS (
-                SELECT
-                    split_part(CAST(timeout_positions AS VARCHAR), ':', 1) AS level,
-                    split_part(CAST(timeout_positions AS VARCHAR), ':', 2) AS positions_str
-                FROM workers
-                WHERE timeout_positions IS NOT NULL
-                  AND CAST(timeout_positions AS VARCHAR) != ''
-                  AND CAST(timeout_positions AS VARCHAR) LIKE '%:%'
-            ),
-            exploded AS (
-                SELECT
-                    level,
-                    CAST(TRIM(unnest(string_split(positions_str, ','))) AS INTEGER) AS pos
-                FROM parsed
-                WHERE positions_str IS NOT NULL AND positions_str != ''
-            )
-            SELECT
-                level,
-                (pos // 25) * 25 AS bucket,
-                COUNT(*) AS count
-            FROM exploded
-            WHERE pos IS NOT NULL
-              AND pos > 0
-              AND pos <= {MAX_VALID_X_POS}
-            GROUP BY level, bucket
-            ORDER BY level, bucket
-        """,
-        ).df()
-    except Exception:
-        return {}
-
-    hotspots: dict[str, dict[int, int]] = {}
-    levels = result["level"].values
-    buckets = result["bucket"].values
-    counts = result["count"].values
-
-    for level, bucket, count in zip(levels, buckets, counts, strict=False):
-        level = str(level)
-        if level not in hotspots:
-            hotspots[level] = {}
-        hotspots[level][int(bucket)] = int(count)
-
-    return hotspots
+    return _hotspots(_on_disk(checkpoint_dir), "timeout")
 
 
 def load_difficulty_ranges(checkpoint_dir: str) -> dict[str, list[tuple[int, int]]]:
@@ -484,9 +317,6 @@ def load_difficulty_ranges(checkpoint_dir: str) -> dict[str, list[tuple[int, int
         Dict mapping level_id -> list of (start_x, end_x) tuples.
     """
     import json
-    from pathlib import Path
-
-    from mario_rl.dashboard.query import get_metrics_dir
 
     ranges_path = Path(checkpoint_dir) / "difficulty_ranges.json"
     if not ranges_path.exists():
@@ -576,169 +406,41 @@ def aggregate_xpos_progress_direct(
     return xpos_data
 
 
-def aggregate_death_distribution_direct(
-    checkpoint_dir: str,
-    step_bucket_size: int = 50000,
-    pos_bucket_size: int = 100,
+def _death_distribution(
+    source: duckdb.DuckDBPyRelation | None, step_bucket_size: int, pos_bucket_size: int
 ) -> dict[str, list[DeathDistPoint]]:
-    """Aggregate death position distribution over time directly from files.
-
-    Args:
-        checkpoint_dir: Path to checkpoint directory.
-        step_bucket_size: Size of time buckets in steps.
-        pos_bucket_size: Size of position buckets in pixels.
-
-    Returns:
-        Dict mapping level to list of DeathDistPoint (sorted by steps).
-    """
-    try:
-        columns = query_workers(checkpoint_dir, "SELECT * FROM workers LIMIT 0").columns
-    except Exception:
+    if step_bucket_size <= 0 or pos_bucket_size <= 0:
+        raise ValueError("Bucket size must be positive")
+    positions = _positions(source, "death")
+    if positions is None:
         return {}
+    rows = (
+        positions.project(
+            f"level, (steps // {step_bucket_size}) * {step_bucket_size} AS step_bucket, "
+            f"(pos // {pos_bucket_size}) * {pos_bucket_size} AS pos_bucket"
+        )
+        .aggregate("level, step_bucket, pos_bucket, COUNT(*)", "level, step_bucket, pos_bucket")
+        .order("level, step_bucket, pos_bucket")
+    )
+    result: dict[str, list[DeathDistPoint]] = {}
+    for level, steps, pos, count in rows.fetchall():
+        points = result.setdefault(level, [])
+        if not points or points[-1].steps != steps:
+            points.append(DeathDistPoint(steps=steps, position_counts={}))
+        points[-1].position_counts[pos] = count
+    return result
 
-    if "death_positions" not in columns:
-        return {}
 
-    try:
-        result = query_workers(
-            checkpoint_dir,
-            f"""
-            WITH parsed AS (
-                SELECT
-                    split_part(CAST(death_positions AS VARCHAR), ':', 1) AS level,
-                    split_part(CAST(death_positions AS VARCHAR), ':', 2) AS positions_str,
-                    (steps // {step_bucket_size}) * {step_bucket_size} AS step_bucket
-                FROM workers
-                WHERE death_positions IS NOT NULL
-                  AND CAST(death_positions AS VARCHAR) != ''
-                  AND CAST(death_positions AS VARCHAR) LIKE '%:%'
-            ),
-            exploded AS (
-                SELECT
-                    level,
-                    step_bucket,
-                    CAST(TRIM(unnest(string_split(positions_str, ','))) AS INTEGER) AS pos
-                FROM parsed
-                WHERE positions_str IS NOT NULL AND positions_str != ''
-            )
-            SELECT
-                level,
-                step_bucket,
-                (pos // {pos_bucket_size}) * {pos_bucket_size} AS pos_bucket,
-                COUNT(*) AS count
-            FROM exploded
-            WHERE pos IS NOT NULL
-              AND pos > 0
-              AND pos <= {MAX_VALID_X_POS}
-            GROUP BY level, step_bucket, pos_bucket
-            ORDER BY level, step_bucket, pos_bucket
-        """,
-        ).df()
-    except Exception:
-        return {}
-
-    # Group by level and step_bucket to create DeathDistPoints
-    death_data: dict[str, list[DeathDistPoint]] = {}
-
-    for level in result["level"].unique():
-        level_df = result[result["level"] == level]
-        level = str(level)
-        death_data[level] = []
-
-        for step_bucket in sorted(level_df["step_bucket"].unique()):
-            bucket_df = level_df[level_df["step_bucket"] == step_bucket]
-            position_counts = dict(
-                zip(
-                    bucket_df["pos_bucket"].astype(int),
-                    bucket_df["count"].astype(int),
-                    strict=False,
-                )
-            )
-            death_data[level].append(
-                DeathDistPoint(
-                    steps=int(step_bucket),
-                    position_counts=position_counts,
-                )
-            )
-
-    return death_data
+def aggregate_death_distribution_direct(
+    checkpoint_dir: str, step_bucket_size: int = 50000, pos_bucket_size: int = 100
+) -> dict[str, list[DeathDistPoint]]:
+    return _death_distribution(_on_disk(checkpoint_dir), step_bucket_size, pos_bucket_size)
 
 
 def aggregate_death_distribution(
-    workers: dict[int, pd.DataFrame],
-    step_bucket_size: int = 50000,
-    pos_bucket_size: int = 100,
+    workers: dict[int, pd.DataFrame], step_bucket_size: int = 50000, pos_bucket_size: int = 100
 ) -> dict[str, list[DeathDistPoint]]:
-    """Aggregate death position distribution over time from DataFrames."""
-    if not workers:
-        return {}
-
-    all_dfs = [df for df in workers.values() if len(df) > 0 and "death_positions" in df.columns]
-    if not all_dfs:
-        return {}
-
-    combined = pd.concat(all_dfs, ignore_index=True)
-
-    if "death_positions" not in combined.columns:
-        return {}
-
-    result = duckdb.sql(f"""
-        WITH parsed AS (
-            SELECT
-                split_part(CAST(death_positions AS VARCHAR), ':', 1) AS level,
-                split_part(CAST(death_positions AS VARCHAR), ':', 2) AS positions_str,
-                (steps // {step_bucket_size}) * {step_bucket_size} AS step_bucket
-            FROM combined
-            WHERE death_positions IS NOT NULL
-              AND CAST(death_positions AS VARCHAR) != ''
-              AND CAST(death_positions AS VARCHAR) LIKE '%:%'
-        ),
-        exploded AS (
-            SELECT
-                level,
-                step_bucket,
-                CAST(TRIM(unnest(string_split(positions_str, ','))) AS INTEGER) AS pos
-            FROM parsed
-            WHERE positions_str IS NOT NULL AND positions_str != ''
-        )
-        SELECT
-            level,
-            step_bucket,
-            (pos // {pos_bucket_size}) * {pos_bucket_size} AS pos_bucket,
-            COUNT(*) AS count
-        FROM exploded
-        WHERE pos IS NOT NULL
-          AND pos > 0
-          AND pos <= {MAX_VALID_X_POS}
-        GROUP BY level, step_bucket, pos_bucket
-        ORDER BY level, step_bucket, pos_bucket
-    """).df()
-
-    # Group by level and step_bucket to create DeathDistPoints
-    death_data: dict[str, list[DeathDistPoint]] = {}
-
-    for level in result["level"].unique():
-        level_df = result[result["level"] == level]
-        level = str(level)
-        death_data[level] = []
-
-        for step_bucket in sorted(level_df["step_bucket"].unique()):
-            bucket_df = level_df[level_df["step_bucket"] == step_bucket]
-            position_counts = dict(
-                zip(
-                    bucket_df["pos_bucket"].astype(int),
-                    bucket_df["count"].astype(int),
-                    strict=False,
-                )
-            )
-            death_data[level].append(
-                DeathDistPoint(
-                    steps=int(step_bucket),
-                    position_counts=position_counts,
-                )
-            )
-
-    return death_data
+    return _death_distribution(_in_memory(workers), step_bucket_size, pos_bucket_size)
 
 
 def sample_data(data: list, max_points: int = 30) -> list:
@@ -756,88 +458,8 @@ def sample_data(data: list, max_points: int = 30) -> list:
 
 
 def aggregate_level_stats(workers: dict[int, pd.DataFrame]) -> dict[str, LevelStats]:
-    """Aggregate statistics for each level from all workers using DuckDB."""
-    if not workers:
-        return {}
-
-    # Combine all worker dataframes
-    all_dfs = [df.assign(worker_id=wid) for wid, df in workers.items() if len(df) > 0]
-    if not all_dfs:
-        return {}
-
-    combined = pd.concat(all_dfs, ignore_index=True)
-    columns = list(combined.columns)
-    level_expr = _get_level_expr(columns)
-    speed_expr = "speed" if "speed" in columns else "0"
-
-    # Build best_x expression - prefer x_pos (episode-specific) over best_x_ever (global cumulative)
-    best_x_cols = [c for c in ["x_pos", "best_x"] if c in columns]
-    if best_x_cols:
-        coalesce_expr = f"COALESCE({', '.join(best_x_cols)}, 0)"
-        best_x_expr = f"MAX(CASE WHEN {coalesce_expr} <= {MAX_VALID_X_POS} THEN {coalesce_expr} ELSE 0 END)"
-    else:
-        best_x_expr = "0"
-
-    # IMPORTANT: deaths/flags are cumulative counters in the CSV, so we need:
-    # 1. MAX per worker (to get final cumulative value)
-    # 2. SUM those maxes across workers
-    deaths_avail = "deaths" in columns
-    flags_avail = "flags" in columns
-
-    result = duckdb.sql(f"""
-        WITH per_worker AS (
-            SELECT
-                {level_expr} AS level,
-                worker_id,
-                COUNT(*) AS episodes,
-                {"MAX(COALESCE(deaths, 0))" if deaths_avail else "0"} AS max_deaths,
-                {"MAX(COALESCE(flags, 0))" if flags_avail else "0"} AS max_flags,
-                {best_x_expr} AS best_x,
-                AVG(COALESCE(reward, 0)) AS avg_reward,
-                MIN(COALESCE(reward, 0)) AS min_reward,
-                MAX(COALESCE(reward, 0)) AS max_reward,
-                AVG(COALESCE({speed_expr}, 0)) AS avg_speed,
-                MIN(COALESCE({speed_expr}, 0)) AS min_speed,
-                MAX(COALESCE({speed_expr}, 0)) AS max_speed
-            FROM combined
-            WHERE {level_expr} IS NOT NULL AND {level_expr} != '?'
-            GROUP BY level, worker_id
-        )
-        SELECT
-            level,
-            SUM(episodes) AS episodes,
-            SUM(max_deaths) AS deaths,
-            SUM(max_flags) AS flags,
-            MAX(best_x) AS best_x,
-            AVG(avg_reward) AS avg_reward,
-            MIN(min_reward) AS min_reward,
-            MAX(max_reward) AS max_reward,
-            AVG(avg_speed) AS avg_speed,
-            MIN(min_speed) AS min_speed,
-            MAX(max_speed) AS max_speed
-        FROM per_worker
-        GROUP BY level
-        ORDER BY level
-    """).df()
-
-    stats: dict[str, LevelStats] = {}
-    for _, row in result.iterrows():
-        level = str(row["level"])
-        stats[level] = LevelStats(
-            level=level,
-            episodes=int(row["episodes"]),
-            deaths=int(row["deaths"]),
-            flags=int(row["flags"]),
-            best_x=int(row["best_x"]),
-            avg_reward=float(row["avg_reward"]),
-            min_reward=float(row["min_reward"]),
-            max_reward=float(row["max_reward"]),
-            avg_speed=float(row["avg_speed"]),
-            min_speed=float(row["min_speed"]),
-            max_speed=float(row["max_speed"]),
-        )
-
-    return stats
+    source = _in_memory(workers)
+    return _level_stats(source) if source is not None else {}
 
 
 def aggregate_action_distribution(
@@ -894,7 +516,7 @@ def aggregate_action_distribution(
         if dist_str and isinstance(dist_str, str):
             try:
                 pcts = [float(p) for p in dist_str.split(",")]
-                if len(pcts) == 7 or len(pcts) == 12:
+                if len(pcts) in (7, 8, 12):
                     if level not in action_data:
                         action_data[level] = []
                     action_data[level].append(ActionDistPoint(steps=int(steps), percentages=pcts))
@@ -904,154 +526,12 @@ def aggregate_action_distribution(
     return action_data
 
 
-def aggregate_rate_data(
-    workers: dict[int, pd.DataFrame],
-    step_bucket_size: int = 10000,
-) -> dict[str, list[RatePoint]]:
-    """Aggregate death/flag/episode/timeout rate data per level using DuckDB."""
-    if not workers:
-        return {}
-
-    all_dfs = [df.assign(worker_id=wid) for wid, df in workers.items() if len(df) > 0]
-    if not all_dfs:
-        return {}
-
-    combined = pd.concat(all_dfs, ignore_index=True)
-    columns = list(combined.columns)
-    level_expr = _get_level_expr(columns)
-
-    deaths_expr = "COALESCE(deaths, 0)" if "deaths" in columns else "0"
-    flags_expr = "COALESCE(flags, 0)" if "flags" in columns else "0"
-    timeouts_expr = "COALESCE(timeouts, 0)" if "timeouts" in columns else "0"
-
-    result = duckdb.sql(f"""
-        WITH bucketed AS (
-            SELECT
-                {level_expr} AS level,
-                worker_id,
-                (steps // {step_bucket_size}) * {step_bucket_size} AS step_bucket,
-                {deaths_expr} AS deaths,
-                {flags_expr} AS flags,
-                COALESCE(episodes, 0) AS episodes,
-                {timeouts_expr} AS timeouts,
-                ROW_NUMBER() OVER (PARTITION BY worker_id, {level_expr}, (steps // {step_bucket_size}) ORDER BY steps DESC) AS rn
-            FROM combined
-            WHERE {level_expr} IS NOT NULL AND {level_expr} != '?'
-        ),
-        latest_per_worker AS (
-            SELECT
-                level,
-                worker_id,
-                step_bucket,
-                deaths,
-                flags,
-                episodes,
-                timeouts
-            FROM bucketed
-            WHERE rn = 1
-        ),
-        with_deltas AS (
-            SELECT
-                level,
-                worker_id,
-                step_bucket,
-                deaths - COALESCE(LAG(deaths) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_deaths,
-                flags - COALESCE(LAG(flags) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_flags,
-                episodes - COALESCE(LAG(episodes) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_episodes,
-                timeouts - COALESCE(LAG(timeouts) OVER (PARTITION BY worker_id, level ORDER BY step_bucket), 0) AS delta_timeouts
-            FROM latest_per_worker
-        )
-        SELECT
-            level,
-            step_bucket,
-            SUM(CASE WHEN delta_deaths > 0 THEN delta_deaths ELSE 0 END) AS total_deaths,
-            SUM(CASE WHEN delta_flags > 0 THEN delta_flags ELSE 0 END) AS total_flags,
-            SUM(CASE WHEN delta_episodes > 0 THEN delta_episodes ELSE 0 END) AS total_episodes,
-            SUM(CASE WHEN delta_timeouts > 0 THEN delta_timeouts ELSE 0 END) AS total_timeouts
-        FROM with_deltas
-        GROUP BY level, step_bucket
-        ORDER BY level, step_bucket
-    """).df()
-
-    rate_data: dict[str, list[RatePoint]] = {}
-    levels = result["level"].values
-    buckets = result["step_bucket"].values
-    deaths = result["total_deaths"].values
-    flags = result["total_flags"].values
-    episodes = result["total_episodes"].values
-    timeouts = result["total_timeouts"].values
-
-    for level, bucket, d, f, e, t in zip(levels, buckets, deaths, flags, episodes, timeouts, strict=False):
-        level = str(level)
-        if level not in rate_data:
-            rate_data[level] = []
-        rate_data[level].append(
-            RatePoint(
-                steps=int(bucket),
-                deaths=int(d),
-                flags=int(f),
-                episodes=int(e),
-                timeouts=int(t),
-            )
-        )
-
-    return rate_data
+def aggregate_rate_data(workers: dict[int, pd.DataFrame], step_bucket_size: int = 10000) -> dict[str, list[RatePoint]]:
+    source = _in_memory(workers)
+    return _rates(source, step_bucket_size) if source is not None else {}
 
 
 def aggregate_death_hotspots_from_csv(
     workers: dict[int, pd.DataFrame],
 ) -> dict[str, dict[int, int]]:
-    """Aggregate death hotspots from worker CSV death_positions column using DuckDB."""
-    if not workers:
-        return {}
-
-    all_dfs = [df for df in workers.values() if len(df) > 0 and "death_positions" in df.columns]
-    if not all_dfs:
-        return {}
-
-    combined = pd.concat(all_dfs, ignore_index=True)
-
-    if "death_positions" not in combined.columns:
-        return {}
-
-    result = duckdb.sql(f"""
-        WITH parsed AS (
-            SELECT
-                split_part(CAST(death_positions AS VARCHAR), ':', 1) AS level,
-                split_part(CAST(death_positions AS VARCHAR), ':', 2) AS positions_str
-            FROM combined
-            WHERE death_positions IS NOT NULL
-              AND CAST(death_positions AS VARCHAR) != ''
-              AND CAST(death_positions AS VARCHAR) LIKE '%:%'
-        ),
-        exploded AS (
-            SELECT
-                level,
-                CAST(TRIM(unnest(string_split(positions_str, ','))) AS INTEGER) AS pos
-            FROM parsed
-            WHERE positions_str IS NOT NULL AND positions_str != ''
-        )
-        SELECT
-            level,
-            (pos // 25) * 25 AS bucket,
-            COUNT(*) AS count
-        FROM exploded
-        WHERE pos IS NOT NULL
-          AND pos > 0
-          AND pos <= {MAX_VALID_X_POS}
-        GROUP BY level, bucket
-        ORDER BY level, bucket
-    """).df()
-
-    hotspots: dict[str, dict[int, int]] = {}
-    levels = result["level"].values
-    buckets = result["bucket"].values
-    counts = result["count"].values
-
-    for level, bucket, count in zip(levels, buckets, counts, strict=False):
-        level = str(level)
-        if level not in hotspots:
-            hotspots[level] = {}
-        hotspots[level][int(bucket)] = int(count)
-
-    return hotspots
+    return _hotspots(_in_memory(workers), "death")

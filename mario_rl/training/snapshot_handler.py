@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from mario_rl.core.config import SnapshotConfig
 from mario_rl.training.snapshot import SnapshotManager
 from mario_rl.metrics.levels import DeathHotspotAggregate
 from mario_rl.training.snapshot_state_machine import SnapshotAction
@@ -89,6 +90,7 @@ class SnapshotHandler:
     _last_hotspot_load: float = field(default=0.0, init=False)
     _best_x: int = field(default=0, init=False)
     _current_level: str = field(default="1-1", init=False)
+    _start_time: int | None = field(default=None, init=False)
 
     # Statistics (for metrics/UI)
     total_saves: int = field(default=0, init=False)
@@ -158,7 +160,7 @@ class SnapshotHandler:
         ctx = SnapshotContext(
             x_pos=x_pos,
             level_id=level_id,
-            game_time=game_time,
+            game_time=game_time if self._start_time is None else self._start_time - game_time,
             is_dead=is_dead,
             is_timeout=is_timeout,
             flag_get=flag_get,
@@ -196,7 +198,7 @@ class SnapshotHandler:
                     self.total_saves += 1
                     self.saves_this_episode += 1
                     return SnapshotResult(action_taken=action, save_x=x_pos)
-                return SnapshotResult(action_taken=action)
+                return SnapshotResult(action_taken=SnapshotAction.NONE)
 
             case SnapshotAction.RESTORE_SNAPSHOT:
                 restored_obs = self._restore_snapshot(info, suggested_restore_x)
@@ -207,7 +209,7 @@ class SnapshotHandler:
                     return SnapshotResult(
                         action_taken=action,
                         observation=restored_obs,
-                        restore_x=x_pos,
+                        restore_x=info.get("x_pos", x_pos),
                     )
                 # Restore failed, end episode
                 return SnapshotResult(
@@ -225,10 +227,11 @@ class SnapshotHandler:
             case _:
                 return SnapshotResult(action_taken=action)
 
-    def reset_episode(self) -> None:
+    def reset_episode(self, start_time: int | None = None) -> None:
         """Reset handler state for a new episode."""
         self.state_machine.reset()
         self.snapshot_manager.reset()
+        self._start_time = start_time
         self._best_x = 0
         self.saves_this_episode = 0
         self.restores_this_episode = 0
@@ -268,7 +271,10 @@ class SnapshotHandler:
         Returns:
             Restored observation if successful, None otherwise
         """
-        restored_state, success = self.snapshot_manager.try_restore(info, self._best_x)
+        if suggested_x is None:
+            restored_state, success = self.snapshot_manager.try_restore(info, self._best_x)
+        else:
+            restored_state, success = self.snapshot_manager.try_restore(info, self._best_x, suggested_x)
 
         if success and restored_state.size > 0:
             return restored_state
@@ -280,7 +286,7 @@ def create_snapshot_handler(
     base_env: Any,
     frame_stack: Any,
     hotspot_path: Path | None = None,
-    checkpoint_interval: int = 500,
+    checkpoint_interval: int = SnapshotConfig.interval,
     max_restores_without_progress: int = 3,
     hotspot_approach_distance: int = 100,
     hotspot_save_offset: int = 50,
@@ -299,12 +305,9 @@ def create_snapshot_handler(
     Returns:
         Configured SnapshotHandler instance
     """
-    from mario_rl.core.config import SnapshotConfig
-
-    # Create snapshot config
     config = SnapshotConfig(
         enabled=True,
-        interval=checkpoint_interval // 2,  # Save every interval/2 game ticks
+        interval=checkpoint_interval,
         slots=10,
         max_restores_without_progress=max_restores_without_progress,
     )

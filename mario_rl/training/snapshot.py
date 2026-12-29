@@ -81,13 +81,11 @@ class SnapshotManager:
 
         # Only save at new checkpoint times (not already saved)
         time_to_slot = {v: k for k, v in self._slot_to_time.items()}
-        if checkpoint_time in time_to_slot or checkpoint_time <= 0:
+        if checkpoint_time in time_to_slot or game_time <= 0:
             return False
 
         # Use rotating slots
         slot_id = checkpoint_time % self.config.slots
-        self._slot_to_time[slot_id] = checkpoint_time
-
         try:
             # Get NES state directly as numpy array
             nes_state = self.base_env.env.dump_state()
@@ -104,18 +102,24 @@ class SnapshotManager:
                 observation=np.array(state, copy=True),
                 frame_queue=frame_queue,
                 nes_state=nes_state,
+                info={
+                    key: value.copy() if isinstance(value, np.ndarray) else value
+                    for key, value in info.items()
+                    if key != "raw_reward"
+                },
             )
+            self._slot_to_time[slot_id] = checkpoint_time
             return True
         except Exception:
             return False
 
-    def try_restore(self, info: dict, current_best_x: int) -> Tuple[np.ndarray, bool]:
+    def try_restore(self, info: dict, current_best_x: int, suggested_x: int | None = None) -> Tuple[np.ndarray, bool]:
         """
         Try to restore from a recent snapshot after death.
 
         Only restores if:
         1. Snapshots are enabled
-        2. We have a checkpoint from 1 interval earlier
+        2. We have a checkpoint before the obstacle or one interval earlier
         3. We haven't exceeded max restores without progress
 
         Args:
@@ -136,16 +140,24 @@ class SnapshotManager:
         checkpoint_time = game_time // self.config.interval
         restore_time = checkpoint_time + 1  # Checkpoint from 1 interval earlier
 
-        # Only restore if we have the EXACT checkpoint
-        time_to_slot = {v: k for k, v in self._slot_to_time.items()}
-        if restore_time not in time_to_slot:
+        snapshot = None
+        if suggested_x is not None:
+            # A hotspot can be reached and kill Mario within one timer interval.
+            snapshot = max(
+                (
+                    saved
+                    for saved in self._slot_to_state.values()
+                    if saved.info["x_pos"] <= suggested_x and saved.info["time"] >= game_time
+                ),
+                key=lambda saved: saved.info["x_pos"],
+                default=None,
+            )
+        if snapshot is None:
+            slot = restore_time % self.config.slots
+            if self._slot_to_time.get(slot) == restore_time:
+                snapshot = self._slot_to_state.get(slot)
+        if snapshot is None:
             return np.array([]), False
-
-        slot_id = time_to_slot[restore_time]
-        if slot_id not in self._slot_to_state:
-            return np.array([]), False
-
-        snapshot = self._slot_to_state[slot_id]
 
         try:
             # Restore frame stack queue FIRST (like MadMario does)
@@ -180,7 +192,9 @@ class SnapshotManager:
             else:
                 self._restores_without_progress += 1
 
-            return snapshot.observation, True
+            info["death_position"] = info.get("x_pos", 0)
+            info.update(snapshot.info)
+            return snapshot.observation.copy(), True
         except Exception:
             # Restore failed - return failure
             return np.array([]), False

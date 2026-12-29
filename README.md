@@ -4,6 +4,8 @@
 
 A modular deep reinforcement learning framework featuring distributed A3C-style gradient sharing, world models, and advanced DQN techniques.
 
+[Train and evaluate the all-level policy](docs/level-training.md)
+
 ## ✨ Features
 
 - 🚀 **Distributed Training** - A3C-style gradient sharing across multiple workers
@@ -435,8 +437,8 @@ This enables:
 
 ```bash
 # Clone repository
-git clone https://github.com/yourusername/mario-rl.git
-cd mario-rl
+git clone --branch alim/headless-multi-instance --recurse-submodules https://github.com/ali-mosavian/mariorl.git
+cd mariorl
 
 # Install with uv (recommended)
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -445,6 +447,8 @@ uv sync
 # Or install with pip
 pip install -e .
 ```
+
+For MCTS and self-play, [build the pinned FCEUmm core](docs/level-training.md#build-fceumm).
 
 ### For Development
 

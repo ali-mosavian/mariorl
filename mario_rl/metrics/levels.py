@@ -473,7 +473,8 @@ class DeathHotspotAggregate:
             save_path=save_path,
         )
 
-        for level_id, buckets in data.get("levels", {}).items():
+        # Distributed runs also save stuck positions alongside the death map.
+        for level_id, buckets in data.get("deaths", data.get("levels", {})).items():
             agg._data[level_id] = {int(k): v for k, v in buckets.items()}
 
         return agg

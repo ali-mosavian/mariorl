@@ -132,7 +132,8 @@ class EnvRunner:
                 action=action,
                 reward=processed_reward,
                 next_state=next_state.copy(),
-                done=done,
+                done=done or bool(info.get("actual_death")),
+                flag_get=bool(info.get("flag_get")),
             )
             transitions.append(transition)
 

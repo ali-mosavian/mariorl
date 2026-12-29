@@ -19,10 +19,11 @@ from dataclasses import dataclass
 import numpy as np
 
 from mario_rl.core.config import SnapshotConfig
-from mario_rl.training.snapshot import SnapshotManager
+from mario_rl.core.config import LEVEL_DISCOUNT
+from mario_rl.core.level_rates import Attempt
 from mario_rl.training.snapshot_handler import SnapshotHandler
 from mario_rl.training.snapshot_state_machine import SnapshotAction
-from mario_rl.training.snapshot_state_machine import SnapshotStateMachine
+from mario_rl.training.snapshot_handler import create_snapshot_handler
 
 
 @dataclass
@@ -60,7 +61,7 @@ class SnapshotMarioEnvironment:
 
     env: Any  # MarioEnvironment
     hotspot_path: Path | None = None
-    checkpoint_interval: int = 500
+    checkpoint_interval: int = SnapshotConfig.interval
     max_restores_without_progress: int = 3
     hotspot_approach_distance: int = 100
     hotspot_save_offset: int = 50
@@ -68,39 +69,20 @@ class SnapshotMarioEnvironment:
 
     # Internal components
     _handler: SnapshotHandler = field(init=False, repr=False)
-    _current_obs: np.ndarray | None = field(init=False, default=None, repr=False)
+    _attempt_time: int = field(init=False, default=0)
+    _attempt_x: int = field(init=False, default=0)
+    _attempt_reward: float = field(init=False, default=0.0)
 
     def __post_init__(self) -> None:
-        """Initialize the snapshot handler."""
         if self.enabled:
-            # Create snapshot config
-            config = SnapshotConfig(
-                enabled=True,
-                interval=self.checkpoint_interval // 2,
-                slots=10,
-                max_restores_without_progress=self.max_restores_without_progress,
-            )
-
-            # Create snapshot manager with references to inner components
-            manager = SnapshotManager(
-                config=config,
+            self._handler = create_snapshot_handler(
                 base_env=self.env.base_env,
-                fstack=self.env.fstack,
-            )
-
-            # Create state machine
-            state_machine = SnapshotStateMachine(
-                hotspot_approach_distance=self.hotspot_approach_distance,
-                hotspot_save_offset=self.hotspot_save_offset,
+                frame_stack=self.env.fstack,
+                hotspot_path=self.hotspot_path,
                 checkpoint_interval=self.checkpoint_interval,
                 max_restores_without_progress=self.max_restores_without_progress,
-            )
-
-            # Create handler
-            self._handler = SnapshotHandler(
-                state_machine=state_machine,
-                snapshot_manager=manager,
-                hotspot_path=self.hotspot_path,
+                hotspot_approach_distance=self.hotspot_approach_distance,
+                hotspot_save_offset=self.hotspot_save_offset,
             )
 
     @property
@@ -154,10 +136,12 @@ class SnapshotMarioEnvironment:
     def reset(self, **kwargs) -> Tuple[np.ndarray, dict]:
         """Reset environment and snapshot handler."""
         obs, info = self.env.reset(**kwargs)
-        self._current_obs = obs
+        self._attempt_time = info.get("time", 0)
+        self._attempt_x = int(info["x_pos"])
+        self._attempt_reward = 0.0
 
         if self.enabled:
-            self._handler.reset_episode()
+            self._handler.reset_episode(start_time=info.get("time"))
 
         return obs, info
 
@@ -179,14 +163,26 @@ class SnapshotMarioEnvironment:
         # Take the step
         obs, reward, terminated, truncated, info = self.env.step(action)
         done = terminated or truncated
+        self._attempt_reward += reward
+        if done:
+            # The handler can replace the terminal position and timer with the saved ones.
+            attempt = Attempt.finish(
+                info,
+                self._attempt_reward,
+                self._attempt_time - info["time"],
+                start_x=self._attempt_x,
+                restored=self.enabled and self._handler.restores_this_episode > 0,
+            )
+            info["is_timeout"] = bool(attempt.timeouts)
 
         if not self.enabled:
-            self._current_obs = obs
+            if done:
+                info["attempt"] = attempt
             return obs, reward, terminated, truncated, info
 
         # Process through snapshot handler
         result = self._handler.process_step(
-            obs=self._current_obs if self._current_obs is not None else obs,
+            obs=obs,
             info=info,
             done=done,
         )
@@ -195,34 +191,19 @@ class SnapshotMarioEnvironment:
         info["snapshot_action"] = result.action_taken.name
         info["snapshot_saved"] = result.action_taken == SnapshotAction.SAVE_SNAPSHOT
         info["snapshot_restored"] = result.observation is not None
+        if done:
+            info["attempt"] = attempt
 
-        # Handle actions
         if result.observation is not None:
-            # Restored from snapshot - return restored obs, episode continues
-            self._current_obs = result.observation
-            # Important: Reset the done flag on the base env
-            self.env.base_env.env._done = False
-            # Record the death position for hotspot learning (even though we restored)
-            info["death_position"] = info.get("x_pos", 0)
-            # CRITICAL: Mark this as an actual death for the learner's TD target calculation
-            # Even though the episode continues (done=False), the learner should treat this
-            # transition as terminal for Q-value computation
+            self._attempt_time = info["time"]
+            self._attempt_x = int(info["x_pos"])
+            self._attempt_reward = 0.0
+            self.env.restore_tracking(info)
             info["actual_death"] = True
             return result.observation, reward, False, False, info
 
-        if result.episode_ended:
-            # Handler decided to end episode (too many failed restores)
-            self._current_obs = obs
-            # Mark as actual death for TD target calculation
+        if done and attempt.deaths:
             info["actual_death"] = True
-            return obs, reward, True, False, info
-
-        # Normal step - check if this was a death
-        if terminated and reward < 0:
-            # Normal death without snapshot restore - mark for TD target
-            info["actual_death"] = True
-
-        self._current_obs = obs
         return obs, reward, terminated, truncated, info
 
     def close(self) -> None:
@@ -234,12 +215,14 @@ def create_snapshot_mario_env(
     level: Any = (1, 1),
     render_frames: bool = False,
     hotspot_path: Path | None = None,
-    checkpoint_interval: int = 500,
+    checkpoint_interval: int = SnapshotConfig.interval,
     max_restores_without_progress: int = 3,
     enabled: bool = True,
     sum_rewards: bool = False,
     action_history_len: int = 4,
     input_type: str = "frames",
+    gamma: float = LEVEL_DISCOUNT,
+    pipes: bool | None = None,
 ) -> SnapshotMarioEnvironment:
     """
     Factory function to create a Mario environment with snapshot support.
@@ -251,7 +234,8 @@ def create_snapshot_mario_env(
         checkpoint_interval: Game ticks between time-based checkpoints
         max_restores_without_progress: Max restores before giving up
         enabled: Whether snapshot functionality is enabled
-        sum_rewards: If True, sum rewards across frame skips. If False, use last reward only.
+        sum_rewards: Report the sum or last raw frame reward in info["raw_reward"].
+        gamma: Discount used by the learner and level reward.
         action_history_len: If > 0, track this many previous actions in info dict.
         input_type: "frames" for visual observations (4x64x64) or "ram" for NES RAM (2048)
 
@@ -265,13 +249,19 @@ def create_snapshot_mario_env(
         base_env = create_ram_env(
             level=level,
             render_frames=render_frames,
+            action_history_len=action_history_len,
+            pipes=pipes,
+            gamma=gamma,
+            sum_rewards=sum_rewards,
         )
     else:
         base_env = create_mario_env(
             level=level,
             render_frames=render_frames,
+            gamma=gamma,
             sum_rewards=sum_rewards,
             action_history_len=action_history_len,
+            pipes=pipes,
         )
 
     return SnapshotMarioEnvironment(

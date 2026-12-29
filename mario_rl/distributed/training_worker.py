@@ -24,6 +24,7 @@ import numpy as np
 from torch import Tensor
 
 # MCTS imports (optional)
+from mario_rl.core.config import LEVEL_DISCOUNT
 from mario_rl.mcts import MCTSConfig
 from mario_rl.mcts import MCTSExplorer
 from mario_rl.core.types import Transition
@@ -63,7 +64,7 @@ class TrainingWorker:
     buffer_capacity: int = 25_000
     batch_size: int = 32
     n_step: int = 1
-    gamma: float = 0.99
+    gamma: float = LEVEL_DISCOUNT
     alpha: float = 0.0  # PER alpha (0 = uniform)
 
     # Exploration
@@ -174,8 +175,8 @@ class TrainingWorker:
         # Action window is initialized by default_factory in field definition
 
         # Initialize MCTS if enabled (adapter is injected via learner)
-        if self.mcts_enabled and self.learner.mcts_adapter is not None:  # type: ignore[attr-defined]
-            adapter = self.learner.mcts_adapter  # type: ignore[attr-defined]
+        if self.mcts_enabled:
+            adapter = getattr(self.learner, "mcts_adapter", None)
 
             # Check if adapter supports world model (Dreamer)
             world_model = adapter if isinstance(adapter, WorldModelAdapter) else None
@@ -191,6 +192,7 @@ class TrainingWorker:
                 config=MCTSConfig(
                     num_simulations=self.mcts_num_simulations,
                     max_rollout_depth=self.mcts_max_depth,
+                    discount=self.gamma,
                     rollout_policy="policy",  # Use rollout adapter
                     value_source="rollout",  # Use actual rollout returns
                     sequence_length=self.mcts_sequence_length,  # Return action sequences
@@ -475,13 +477,16 @@ class TrainingWorker:
             current_episode_reward += reward
             step_infos.append(info)
 
+            if self.mcts_enabled:
+                self._track_mcts_progress(info, done or bool(info.get("actual_death")))
+
             # Update current position tracking
             self._current_level = (info.get("world", 1), info.get("stage", 1))
             self._current_x = info.get("x_pos", 0)
 
             # Record death for danger prediction supervision
-            if done and reward < 0:
-                self._record_death(self._current_level, info.get("x_pos", 0))
+            if info.get("actual_death") or (done and not info.get("flag_get") and not info.get("is_timeout")):
+                self._record_death(self._current_level, info.get("death_position", self._current_x))
 
             # Check for stuck (low progress over many steps)
             self._steps_since_stuck_check += 1
@@ -497,7 +502,7 @@ class TrainingWorker:
             # Create transition with auxiliary inputs and danger target
             # CRITICAL: Use actual_death flag if present (from snapshot wrapper)
             # This ensures TD targets treat deaths as terminal even if episode continues
-            effective_done = info.get("actual_death", done)
+            effective_done = done or bool(info.get("actual_death"))
             level_id = f"{self._current_level[0]}-{self._current_level[1]}"
             # Store LazyFrames directly for memory efficiency (buffer decompresses on sample)
             transition = Transition(
@@ -511,14 +516,9 @@ class TrainingWorker:
                 next_action_history=next_hist,
                 danger_target=danger_target,
                 level_id=level_id,
-                x_pos=self._current_x,
+                x_pos=info.get("death_position", self._current_x),
             )
             self._current_episode.add(transition)
-
-            # Track action distribution
-            self._action_window.append(action)
-            if len(self._action_window) > self._action_window_size:
-                self._action_window.pop(0)
 
             if done:
                 episodes_completed += 1
@@ -759,7 +759,9 @@ class TrainingWorker:
         if not hasattr(self, "_current_episode") or self._current_episode is None:
             self._current_episode = self._buffer.episode()
 
-        for t in transitions:
+        for i, t in enumerate(transitions):
+            if self.mcts_enabled:
+                self._track_mcts_progress(info["step_infos"][i], t.done)
             self._current_episode.add(t)
             if t.done:
                 self._current_episode.end()
@@ -829,14 +831,29 @@ class TrainingWorker:
 
         return info
 
+    def _track_mcts_progress(self, info: dict[str, Any], done: bool) -> None:
+        x = info.get("x_pos", 0)
+        if done or x > self._last_best_x:
+            self._last_best_x = 0 if done else x
+            self._steps_without_x_progress = 0
+        else:
+            self._steps_without_x_progress += 1
+
+    def _track_mcts_step(self, obs: np.ndarray, info: dict[str, Any]) -> None:
+        # A regular collection may resume through either collector after MCTS.
+        self._collect_state = self._env_runner._current_state = obs
+        self._current_level = (info.get("world", 1), info.get("stage", 1))
+        self._current_x = info.get("x_pos", 40)
+        if "action_history" in info:
+            self._current_action_history = info["action_history"].copy()
+
     def _get_frame_stack_obs(self) -> np.ndarray:
-        """Get current observation from env (preprocessed)."""
-        # Access current observation through env runner
-        if hasattr(self._env_runner, "_current_obs") and self._env_runner._current_obs is not None:
-            return self._preprocess_state(self._env_runner._current_obs)
-        # Fallback: reset and get observation
-        obs, _ = self.env.reset()
-        return self._preprocess_state(obs)
+        manual = self.action_history_len > 0 or self.danger_prediction_bins > 0
+        state = self._collect_state if manual else self._env_runner._current_state
+        if state is None:
+            state, info = self.env.reset()
+            self._track_mcts_step(state, info)
+        return self._preprocess_state(state)
 
     def should_use_mcts(self) -> bool:
         """Check if MCTS should be used this cycle."""
@@ -921,9 +938,11 @@ class TrainingWorker:
                 total_tree_depth += stats.get("tree_depth", 0)
                 total_tree_size += stats.get("tree_size", 0)
 
-                # Add MCTS exploration transitions to buffer
-                for t in result.transitions:
-                    self._buffer.add(t)
+                # Never bootstrap a short leaf with gamma**n or continue a return into a sibling.
+                for path in result.trajectories:
+                    with self._buffer.episode() as simulated:
+                        for transition in path:
+                            simulated.add(transition)
                 transitions_collected += len(result.transitions)
 
                 # Get the best action sequence from MCTS
@@ -937,22 +956,30 @@ class TrainingWorker:
             action = action_sequence.pop(0)
             actions_from_mcts += 1
 
-            # Execute action in real environment
+            previous = self._current_action_history
+            danger = self._compute_danger_target(self._current_level, self._current_x)
             next_obs, reward, terminated, truncated, info = self.env.step(action)
             done = terminated or truncated
-            # Use actual_death flag for TD targets even if episode continues
-            effective_done = info.get("actual_death", done)
-
-            # Add the real transition to buffer
-            from mario_rl.core.types import Transition
-
+            effective_done = done or bool(info.get("actual_death"))
+            self._track_mcts_step(next_obs, info)
+            self._action_window.append(action)
+            if len(self._action_window) > self._action_window_size:
+                self._action_window.pop(0)
+            x = info.get("death_position", self._current_x)
+            if effective_done and not info.get("flag_get") and not info.get("is_timeout"):
+                self._record_death(self._current_level, x)
             real_transition = Transition(
                 state=obs,
                 action=action,
                 reward=reward,
-                next_state=next_obs if not done else obs,
+                next_state=next_obs,
                 done=effective_done,
                 flag_get=info.get("flag_get", False),
+                action_history=previous,
+                next_action_history=self._current_action_history,
+                danger_target=danger,
+                level_id=f"{self._current_level[0]}-{self._current_level[1]}",
+                x_pos=x,
             )
             self._current_episode.add(real_transition)
             transitions_collected += 1
@@ -961,16 +988,10 @@ class TrainingWorker:
             obs = next_obs
             step_infos.append(info)
 
-            # Track x progress
-            x_pos = info.get("x_pos", 0)
-            if x_pos > self._last_best_x:
-                self._last_best_x = x_pos
-                self._steps_without_x_progress = 0
-            else:
-                self._steps_without_x_progress += 1
+            self._track_mcts_progress(info, effective_done)
 
             # If we die, clear the action sequence (old sequence is now invalid)
-            if done:
+            if effective_done:
                 action_sequence = []
 
         # Episode ended
@@ -981,8 +1002,7 @@ class TrainingWorker:
             # End current episode and start new one
             self._current_episode.end()
             self._current_episode = self._buffer.episode()
-            # Reset env for next cycle
-            self.env.reset()
+            self._track_mcts_step(*self.env.reset())
 
         # Update counters
         self.total_steps += transitions_collected
@@ -1087,24 +1107,9 @@ class TrainingWorker:
             name: param.grad.detach().clone() for name, param in self.model.named_parameters() if param.grad is not None
         }
 
-        # Update priorities if using PER - use actual TD errors from loss computation
-        if batch.indices is not None and self.alpha > 0 and "td_error" in metrics:
-            # Recompute TD errors for each sample (need per-sample errors, not mean)
-            with torch.no_grad():
-                current_q = self.model(batch.states)
-                current_q_selected = current_q.gather(1, batch.actions.unsqueeze(1)).squeeze(1)
-
-                next_q_online = self.model(batch.next_states)
-                best_actions = next_q_online.argmax(dim=1)
-                next_q_target = (
-                    self.model(batch.next_states, network="target") if hasattr(self.model, "target") else next_q_online
-                )
-                next_q_selected = next_q_target.gather(1, best_actions.unsqueeze(1)).squeeze(1)
-
-                n_step_gamma = self.gamma**self.n_step
-                target_q = batch.rewards + n_step_gamma * next_q_selected * (1.0 - batch.dones.float())
-                td_errors = (current_q_selected - target_q).abs().cpu().numpy()
-
+        # Recomputing without action history mixed raw rewards with symlog Q-values.
+        td_errors = metrics.pop("td_errors", None)
+        if batch.indices is not None and self.alpha > 0 and td_errors is not None:
             self._buffer.update_priorities(batch.indices, td_errors)
 
         # Track training metrics

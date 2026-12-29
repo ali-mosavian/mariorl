@@ -41,6 +41,8 @@ import numpy as np
 from torch import nn
 from torch import Tensor
 
+from mario_rl.core.config import LEVEL_DISCOUNT
+
 
 def _layer_init(layer: nn.Module, std: float = np.sqrt(2), bias_const: float = 0.0) -> nn.Module:
     """Initialize layer with orthogonal weights and constant bias.
@@ -341,7 +343,7 @@ class RAMDoubleDQN(nn.Module):
         rewards: Tensor,
         next_states: Tensor,
         dones: Tensor,
-        gamma: float = 0.99,
+        gamma: float = LEVEL_DISCOUNT,
         action_history: Tensor | None = None,
         next_action_history: Tensor | None = None,
     ) -> tuple[Tensor, dict]:

@@ -10,14 +10,14 @@ from typing import Tuple
 
 import numpy as np
 from nes_py.wrappers import JoypadSpace
-from gym_super_mario_bros import actions as smb_actions
 
 from mario_rl.core.config import LevelType
+from mario_rl.core.config import LEVEL_DISCOUNT
+from mario_rl.environment.controls import movements
+from mario_rl.environment.level_reward import LevelReward
 from mario_rl.environment.wrappers import SkipFrame
 from mario_rl.environment.frame_stack import FrameStack
-from mario_rl.environment.wrappers import FlagBonusWrapper
 from mario_rl.environment.wrappers import ResizeObservation
-from mario_rl.environment.wrappers import DeathPenaltyWrapper
 from mario_rl.environment.wrappers import ActionHistoryWrapper
 from mario_rl.environment.wrappers import GrayScaleObservation
 from mario_rl.environment.wrappers import RAMObservationWrapper
@@ -58,12 +58,19 @@ class MarioEnvironment:
         result = self.env.step(action)
         return (np.asarray(result[0]), float(result[1]), bool(result[2]), bool(result[3]), dict(result[4]))
 
+    def restore_tracking(self, info: dict[str, Any]) -> None:
+        self.env.set_wrapper_attr("previous_x", info["x_pos"])
+        if (actions := info.get("action_history")) is not None:
+            history = self.env.get_wrapper_attr("action_history")
+            history.clear()
+            history.extend(np.where(actions.any(axis=1), actions.argmax(axis=1), -1).tolist())
+
     def render(self, mode: str = "rgb_array") -> np.ndarray | None:
         """Render the current frame.
-        
+
         Args:
             mode: "rgb_array" returns RGB numpy array, "human" displays window
-            
+
         Returns:
             RGB frame as numpy array if mode="rgb_array", None otherwise
         """
@@ -76,12 +83,30 @@ class MarioEnvironment:
             pass
 
 
+def _level_controls(
+    base_env: SuperMarioBrosMultiLevel,
+    render_frames: bool,
+    sum_rewards: bool,
+    gamma: float,
+    action_history_len: int,
+    pipes: bool | None,
+) -> Any:
+    env = JoypadSpace(base_env, actions=movements(base_env.level, pipes))
+    env = SkipFrame(env, skip=4, render_frames=render_frames, sum_rewards=sum_rewards)
+    env = LevelReward(env, gamma)
+    if action_history_len > 0:
+        env = ActionHistoryWrapper(env, history_len=action_history_len, num_actions=env.action_space.n)
+    return env
+
+
 def create_mario_env(
     level: LevelType = (1, 1),
     render_frames: bool = False,
     lz4_compress: bool = True,
     sum_rewards: bool = False,
     action_history_len: int = 4,
+    gamma: float = LEVEL_DISCOUNT,
+    pipes: bool | None = None,
 ) -> MarioEnvironment:
     """
     Create a wrapped Mario environment.
@@ -90,8 +115,8 @@ def create_mario_env(
         level: Level specification - tuple (world, stage) or "random"/"sequential"
         render_frames: Whether to render frames for visualization
         lz4_compress: Whether to use LZ4 compression for frame stacking (saves memory)
-        sum_rewards: If True, sum rewards across frame skips (old behavior).
-                    If False (default), use only the last reward for cleaner credit assignment.
+        sum_rewards: Report the sum or last raw frame reward in info["raw_reward"].
+        gamma: Discount used by the learner and level reward.
         action_history_len: If > 0, track this many previous actions and include in info dict.
                            Helps the network understand action effects (e.g., jump timing).
 
@@ -108,18 +133,9 @@ def create_mario_env(
             pass
 
     base_env = SuperMarioBrosMultiLevel(level=level)
-    env = JoypadSpace(base_env, actions=smb_actions.SIMPLE_MOVEMENT)
-    # Add strong death penalty (-475 to bring total death cost from ~-25 to ~-500)
-    env = DeathPenaltyWrapper(env, penalty=-475.0)
-    # Add flag capture bonus (+500 to make success strongly positive, symmetric with death)
-    env = FlagBonusWrapper(env, bonus=500.0)
-    env = SkipFrame(env, skip=4, render_frames=render_frames, sum_rewards=sum_rewards)
+    env = _level_controls(base_env, render_frames, sum_rewards, gamma, action_history_len, pipes)
     env = GrayScaleObservation(env, keep_dim=False)
     env = ResizeObservation(env, shape=64)
-
-    # Add action history tracking if requested
-    if action_history_len > 0:
-        env = ActionHistoryWrapper(env, history_len=action_history_len, num_actions=7)
 
     # Note: Normalization (x/255) is done in the neural network on GPU
     # This keeps observations as uint8 (smaller memory, faster transfer)
@@ -132,6 +148,10 @@ def create_mario_env(
 def create_ram_env(
     level: LevelType = (1, 1),
     render_frames: bool = False,
+    action_history_len: int = 4,
+    gamma: float = LEVEL_DISCOUNT,
+    sum_rewards: bool = False,
+    pipes: bool | None = None,
 ) -> MarioEnvironment:
     """
     Create a RAM-based Mario environment.
@@ -143,6 +163,9 @@ def create_ram_env(
     Args:
         level: Level specification - tuple (world, stage) or "random"/"sequential"
         render_frames: Whether to render frames for visualization
+        sum_rewards: Report the sum or last raw frame reward in info["raw_reward"].
+        gamma: Discount used by the learner and level reward.
+        action_history_len: Previous controls to include in info["action_history"].
 
     Returns:
         MarioEnvironment with RAM observations of shape (2048,)
@@ -157,12 +180,7 @@ def create_ram_env(
             pass
 
     base_env = SuperMarioBrosMultiLevel(level=level)
-    env = JoypadSpace(base_env, actions=smb_actions.SIMPLE_MOVEMENT)
-    # Add strong death penalty (-475 to bring total death cost from ~-25 to ~-500)
-    env = DeathPenaltyWrapper(env, penalty=-475.0)
-    # Add flag capture bonus (+500 to make success strongly positive, symmetric with death)
-    env = FlagBonusWrapper(env, bonus=500.0)
-    env = SkipFrame(env, skip=4, render_frames=render_frames, sum_rewards=False)
+    env = _level_controls(base_env, render_frames, sum_rewards, gamma, action_history_len, pipes)
     # Return RAM instead of pixels - no frame stacking needed
     env = RAMObservationWrapper(env)
 

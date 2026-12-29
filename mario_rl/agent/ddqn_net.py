@@ -68,6 +68,8 @@ import torch
 import numpy as np
 from torch import nn
 
+from mario_rl.core.config import LEVEL_DISCOUNT
+
 
 # Global flag to control whether to skip expensive initialization
 # Workers set this to True before creating models since they'll load weights anyway
@@ -830,7 +832,7 @@ class DoubleDQN(nn.Module):
         rewards: torch.Tensor,
         next_states: torch.Tensor,
         dones: torch.Tensor,
-        gamma: float = 0.99,
+        gamma: float = LEVEL_DISCOUNT,
         action_history: torch.Tensor | None = None,
         next_action_history: torch.Tensor | None = None,
     ) -> Tuple[torch.Tensor, dict]:

@@ -266,7 +266,7 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     
     # Find a valid checkpoint (skip actively written ones)
-    checkpoint_dir = Path("/home/alim/work/personal/mariorl/checkpoints")
+    checkpoint_dir = Path("checkpoints")
     
     # Try checkpoints in reverse order, preferring checkpoint_*.pt files
     latest = None
@@ -319,7 +319,7 @@ def main():
         device=device,
         positions=positions,
         action_history_len=action_history_len,
-        output_path=Path("/home/alim/work/personal/mariorl/cnn_attention_viz.png"),
+        output_path=Path("cnn_attention_viz.png"),
     )
     
     env.close()

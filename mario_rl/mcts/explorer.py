@@ -8,24 +8,20 @@ for complete value landscape learning.
 from __future__ import annotations
 
 import hashlib
-from typing import Any
-from typing import Callable
-from typing import Optional
-from dataclasses import field
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
 
 import numpy as np
 
-from mario_rl.mcts.node import MCTSNode
 from mario_rl.core.types import Transition
+from mario_rl.mcts.branch import for_search
 from mario_rl.mcts.config import MCTSConfig
-from mario_rl.mcts.protocols import ValueAdapter
-from mario_rl.mcts.protocols import PolicyAdapter
-from mario_rl.mcts.protocols import WorldModelAdapter
+from mario_rl.mcts.node import MCTSNode
+from mario_rl.mcts.protocols import PolicyAdapter, ValueAdapter, WorldModelAdapter
 
 
 def _hash_obs(obs: np.ndarray) -> str:
-    """Hash observation for state deduplication."""
+    """Count unique observations for diagnostics."""
     return hashlib.md5(obs.tobytes()).hexdigest()
 
 
@@ -36,6 +32,7 @@ class ExplorationResult:
 
     Attributes:
         transitions: All transitions collected from all branches
+        trajectories: Separate simulation paths for n-step replay
         best_action: Best action from root based on visit counts
         best_sequence: Best action sequence found during rollouts (like old MCTS)
         best_sequence_reward: Total reward of best sequence
@@ -49,6 +46,7 @@ class ExplorationResult:
     best_sequence_reward: float  # Reward of best sequence
     root: MCTSNode
     stats: dict[str, Any]
+    trajectories: list[list[Transition]]
 
 
 @dataclass
@@ -78,8 +76,7 @@ class MCTSExplorer:
     num_actions: int
     world_model: Optional[WorldModelAdapter] = None
 
-    # State deduplication (like original MCTS)
-    # Prevents expanding to already-visited states (avoids cycles)
+    # Equal observations can hide different velocities or timers. Count them only for diagnostics.
     _visited_states: set[str] = field(init=False, default_factory=set)
 
     # Statistics (mutable)
@@ -109,7 +106,7 @@ class MCTSExplorer:
         Returns:
             ExplorationResult containing all transitions and best action
         """
-        all_transitions: list[Transition] = []
+        trajectories: list[list[Transition]] = []
 
         # Track best rollout sequence (like old MCTS)
         best_sequence: list[int] = []
@@ -120,6 +117,7 @@ class MCTSExplorer:
         self._visited_states.clear()
 
         # Save root state
+        env = for_search(env)
         root_snapshot = env.unwrapped.dump_state()
 
         # Create root node and mark as visited
@@ -129,69 +127,40 @@ class MCTSExplorer:
         )
         self._visited_states.add(_hash_obs(root_obs))
 
-        # Set prior probabilities if using PUCT
-        if self.config.use_prior:
-            self.policy.get_action_probs(root_obs)
-            root.prior = 1.0  # Root has uniform prior
-
         # Track metrics for this search
         rollouts_done = 0
         expansions_done = 0
 
-        for _ in range(self.config.num_simulations):
-            # Restore to root state
-            env.unwrapped.load_state(root_snapshot)
-
-            # Selection: traverse tree to leaf
-            node, path_transitions = self._select(root, env, get_obs_fn)
-            all_transitions.extend(path_transitions)
-
-            if not node.terminal:
-                # Expansion: add new child
-                child, expand_transition = self._expand(node, env, get_obs_fn)
-                if expand_transition:
-                    all_transitions.append(expand_transition)
+        try:
+            for _ in range(self.config.num_simulations):
+                env.unwrapped.load_state(root_snapshot)
+                node, path = self._select(root, env, get_obs_fn)
+                ready = node is root or node.visits >= self.config.min_visits_for_expansion
+                if ready and not node.terminal and not node.is_fully_expanded(self.num_actions):
+                    node, edge = self._expand(node, env, get_obs_fn)
+                    path.append(edge)
                     expansions_done += 1
 
-                if child and not child.terminal:
-                    # Rollout: simulate to terminal or max depth
-                    rollout_value, rollout_transitions, rollout_actions = self._rollout(child, env, get_obs_fn)
-                    all_transitions.extend(rollout_transitions)
-                    rollouts_done += 1
+                if node.terminal:
+                    continuation = 0.0
+                else:
+                    continuation, rollout = self._rollout(node, env, get_obs_fn)
+                    path.extend(rollout)
+                    rollouts_done += bool(rollout)
 
-                    # Track best sequence (like old MCTS)
-                    # Include the expand action + rollout actions
-                    if rollout_value > best_sequence_reward:
-                        best_sequence_reward = rollout_value
-                        # Build full sequence: path to child + rollout
-                        if expand_transition:
-                            best_sequence = [expand_transition.action] + rollout_actions
-                        else:
-                            best_sequence = rollout_actions
+                trajectories.append(path)
+                value = self._backpropagate(node, continuation)
+                if value > best_sequence_reward:
+                    best_sequence_reward = value
+                    best_sequence = [transition.action for transition in path]
+                self._total_simulations += 1
+        finally:
+            env.unwrapped.load_state(root_snapshot)
 
-                    # Backpropagation
-                    self._backpropagate(child, rollout_value)
-                elif child:
-                    # Terminal node - get terminal value and backprop
-                    terminal_value = self._get_terminal_value(child)
-                    self._backpropagate(child, terminal_value)
-
-            self._total_simulations += 1
-
-        # Restore environment to original state
-        env.unwrapped.load_state(root_snapshot)
-
-        # Get best action from visit counts
         best_action = self._get_best_action(root)
+        best_sequence = best_sequence[: self.config.sequence_length] or [best_action]
 
-        # Truncate sequence to configured length
-        sequence_len = self.config.sequence_length
-        if sequence_len > 1 and best_sequence:
-            best_sequence = best_sequence[:sequence_len]
-        elif not best_sequence:
-            # Fallback: use best action as single-item sequence
-            best_sequence = [best_action]
-
+        all_transitions = [step for path in trajectories for step in path]
         self._total_transitions += len(all_transitions)
         self._total_explorations += 1
 
@@ -205,6 +174,7 @@ class MCTSExplorer:
 
         return ExplorationResult(
             transitions=all_transitions,
+            trajectories=trajectories,
             best_action=best_action,
             best_sequence=best_sequence,
             best_sequence_reward=best_sequence_reward,
@@ -261,7 +231,7 @@ class MCTSExplorer:
             node = root
             current_latent = root_latent.clone()
 
-            while node.children and not node.terminal:
+            while not node.terminal and node.is_fully_expanded(self.num_actions):
                 node = node.best_child(
                     self.config.exploration_constant,
                     use_puct=self.config.use_prior,
@@ -274,7 +244,9 @@ class MCTSExplorer:
                     node.terminal = True
                     break
 
-            if not node.terminal:
+            if node.terminal:
+                self._backpropagate(node, 0.0)
+            else:
                 # Expansion
                 untried = node.get_untried_actions(self.num_actions)
                 if untried:
@@ -293,14 +265,31 @@ class MCTSExplorer:
                         parent=node,
                         action=action,
                         terminal=done,
+                        reward=float(reward),
                     )
+                    if self.config.use_prior:
+                        child.prior = float(self.policy.get_action_probs(node.obs)[action])
                     node.children.append(child)
-
-                    # Get value estimate
-                    value = self.value_fn.get_value(next_obs)
+                    value = 0.0 if done else self.value_fn.get_value(next_obs)
                     self._backpropagate(child, value)
 
         return self._get_best_action(root)
+
+    @staticmethod
+    def _step(env: Any, obs: np.ndarray, action: int, get_obs_fn: Optional[Callable]) -> Transition:
+        next_obs, reward, done, truncated, info = env.step(action)
+        if get_obs_fn is not None:
+            next_obs = get_obs_fn(env)
+        return Transition(
+            state=obs,
+            action=action,
+            reward=float(reward),
+            next_state=np.array(next_obs, copy=True),
+            done=bool(done or truncated or info.get("actual_death")),
+            flag_get=bool(info.get("flag_get")),
+            action_history=info.get("previous_action_history"),
+            next_action_history=info.get("action_history"),
+        )
 
     def _select(
         self,
@@ -316,10 +305,7 @@ class MCTSExplorer:
         """
         transitions: list[Transition] = []
 
-        while node.children and not node.terminal:
-            if node.visits < self.config.min_visits_for_expansion:
-                break
-
+        while not node.terminal and node.is_fully_expanded(self.num_actions):
             # Select best child
             best_child = node.best_child(
                 self.config.exploration_constant,
@@ -330,25 +316,14 @@ class MCTSExplorer:
             # Replay action in environment
             assert best_child.action is not None, "Child node must have an action"
             env.unwrapped.load_state(node.state)
-            next_obs, reward, done, truncated, info = env.step(best_child.action)
-
-            # Get proper observation if needed
-            if get_obs_fn:
-                next_obs = get_obs_fn(env)
-
-            transitions.append(
-                Transition(
-                    state=node.obs,
-                    action=best_child.action,
-                    reward=float(reward),
-                    next_state=next_obs,
-                    done=done or truncated,
-                )
-            )
-
+            edge = self._step(env, node.obs, best_child.action, get_obs_fn)
+            transitions.append(edge)
             node = best_child
-            if done or truncated:
+            node.reward = edge.reward
+            if edge.done:
                 node.terminal = True
+                break
+            if node.visits < self.config.min_visits_for_expansion:
                 break
 
         return node, transitions
@@ -358,58 +333,22 @@ class MCTSExplorer:
         node: MCTSNode,
         env: Any,
         get_obs_fn: Optional[Callable[[Any], np.ndarray]],
-    ) -> tuple[Optional[MCTSNode], Optional[Transition]]:
-        """
-        Expand node by adding one new child for an untried action.
-
-        Uses state deduplication to avoid expanding to already-visited states
-        (like original MCTS), but still collects the transition for training.
-        """
-        if node.terminal:
-            return None, None
-
+    ) -> tuple[MCTSNode, Transition]:
         untried = node.get_untried_actions(self.num_actions)
-        if not untried:
-            return None, None
-
         # Select action for expansion
         action = self._select_expansion_action(node, untried)
 
         # Take action in environment
         env.unwrapped.load_state(node.state)
-        next_obs, reward, done, truncated, info = env.step(action)
-
-        # Get proper observation
-        if get_obs_fn:
-            next_obs = get_obs_fn(env)
-
-        # Always create the transition (for training data)
-        transition = Transition(
-            state=node.obs,
-            action=action,
-            reward=float(reward),
-            next_state=next_obs,
-            done=done or truncated,
-        )
-
-        # Check if state already visited (deduplication like original MCTS)
-        obs_for_hash = next_obs.copy() if isinstance(next_obs, np.ndarray) else next_obs
-        state_hash = _hash_obs(obs_for_hash)
-        if state_hash in self._visited_states:
-            # State already visited - return transition but no new node
-            # This avoids cycles in the tree while still collecting training data
-            return None, transition
-
-        # Mark state as visited
-        self._visited_states.add(state_hash)
-
-        # Create child node
+        transition = self._step(env, node.obs, action, get_obs_fn)
+        self._visited_states.add(_hash_obs(transition.next_state))
         child = MCTSNode(
             state=env.unwrapped.dump_state(),
-            obs=obs_for_hash,
+            obs=transition.next_state,
             parent=node,
             action=action,
-            terminal=done or truncated,
+            terminal=transition.done,
+            reward=transition.reward,
         )
 
         # Set prior if using PUCT
@@ -447,63 +386,26 @@ class MCTSExplorer:
         node: MCTSNode,
         env: Any,
         get_obs_fn: Optional[Callable[[Any], np.ndarray]],
-    ) -> tuple[float, list[Transition], list[int]]:
-        """
-        Rollout from node to estimate value and collect transitions.
-
-        Uses policy/random mix for action selection based on config.
-
-        Returns:
-            tuple: (total_reward, transitions, action_sequence)
-        """
+    ) -> tuple[float, list[Transition]]:
+        if self.config.value_source == "network":
+            return self.value_fn.get_value(node.obs), []
         transitions: list[Transition] = []
-        actions: list[int] = []  # Track action sequence (like old MCTS)
         total_reward = 0.0
         discount = 1.0
-
         current_obs = node.obs
         env.unwrapped.load_state(node.state)
-
-        done = False
-        truncated = False
-
         for _ in range(self.config.max_rollout_depth):
-            # Select action
             action = self._select_rollout_action(current_obs)
-            actions.append(action)  # Track the action
-
-            # Step environment
-            next_obs, reward, done, truncated, info = env.step(action)
-
-            # Get proper observation
-            if get_obs_fn:
-                next_obs = get_obs_fn(env)
-
-            transitions.append(
-                Transition(
-                    state=current_obs,
-                    action=action,
-                    reward=float(reward),
-                    next_state=next_obs,
-                    done=done or truncated,
-                )
-            )
-
-            total_reward += discount * float(reward)
+            edge = self._step(env, current_obs, action, get_obs_fn)
+            transitions.append(edge)
+            total_reward += discount * edge.reward
+            if edge.done:
+                return total_reward, transitions
             discount *= self.config.discount
-
-            if done or truncated:
-                break
-
-            current_obs = next_obs
-
-        # Bootstrap with network value for non-terminal states
-        if not (done or truncated):
-            if self.config.value_source in ("network", "mixed"):
-                bootstrap_value = self.value_fn.get_value(current_obs)
-                total_reward += discount * bootstrap_value
-
-        return total_reward, transitions, actions
+            current_obs = edge.next_state
+        if self.config.value_source == "mixed":
+            total_reward += discount * self.value_fn.get_value(current_obs)
+        return total_reward, transitions
 
     def _select_rollout_action(self, obs: np.ndarray) -> int:
         """Select action during rollout based on config."""
@@ -518,26 +420,16 @@ class MCTSExplorer:
             return self.policy.get_action(obs)
         return int(np.random.randint(self.num_actions))
 
-    def _backpropagate(self, node: MCTSNode, value: float) -> None:
-        """
-        Backpropagate value through tree to root.
-
-        Note: We do NOT discount during backprop (same as standard MCTS).
-        The value already includes discounting from the rollout phase.
-        All nodes in the path get equal credit for the outcome.
-        """
+    def _backpropagate(self, node: MCTSNode, value: float) -> float:
+        # Child scores compare actions at the parent, including the incoming edge.
         current: Optional[MCTSNode] = node
         while current is not None:
+            if current.parent is not None:
+                value = current.reward + self.config.discount * value
             current.visits += 1
             current.total_value += value
             current = current.parent
-
-    def _get_terminal_value(self, node: MCTSNode) -> float:
-        """Get value for terminal node."""
-        # For terminal states, value comes from the final reward
-        # The node's observation represents the terminal state
-        # Could use network value or just return 0
-        return 0.0
+        return value
 
     def _get_best_action(self, root: MCTSNode) -> int:
         """Get best action from root based on visit counts."""
@@ -545,8 +437,7 @@ class MCTSExplorer:
             # No children - use policy
             return self.policy.get_action(root.obs)
 
-        # Return action of most visited child
-        best_child = root.most_visited_child()
+        best_child = max(root.children, key=lambda child: (child.visits, child.value))
         assert best_child.action is not None, "Best child must have an action"
         return best_child.action
 

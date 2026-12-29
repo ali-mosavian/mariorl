@@ -15,6 +15,7 @@ import torch
 import numpy as np
 from torch import Tensor
 
+from mario_rl.core.config import LEVEL_DISCOUNT
 from mario_rl.core.types import TreeNode
 from mario_rl.core.types import Transition
 from mario_rl.environment.frame_stack import LazyFrames
@@ -145,8 +146,8 @@ class EpisodeCollector:
         self,
         buffer: "ReplayBuffer",
         n_step: int = 1,
-        gamma: float = 0.99,
-        flag_history_len: int = 10,
+        gamma: float = LEVEL_DISCOUNT,
+        flag_history_len: int | None = None,
     ):
         self._buffer = buffer
         self._flag_history_len = flag_history_len
@@ -183,6 +184,9 @@ class EpisodeCollector:
                     self._store(t)
         else:
             self._store(transition)
+        if transition.done and not self._flag_captured:
+            # Snapshot restores can begin another life in this collector.
+            self._episode_history.clear()
 
     def _store(self, transition: Transition) -> None:
         """Store processed transition to buffer and history."""
@@ -192,8 +196,7 @@ class EpisodeCollector:
     def _finalize(self) -> None:
         """Finalize episode - store flag history if captured."""
         if self._flag_captured and self._buffer.positive_reward_ratio > 0:
-            # Store last N transitions to positive buffer
-            start = max(0, len(self._episode_history) - self._flag_history_len)
+            start = 0 if self._flag_history_len is None else max(0, len(self._episode_history) - self._flag_history_len)
             for t in self._episode_history[start:]:
                 self._buffer._positive.store(t)
         self._episode_history.clear()
@@ -372,7 +375,7 @@ class ExperienceBuffer:
             return np.array(state)
         return state
 
-    def store(self, transition: Transition, priority: float | None = None) -> int:
+    def store(self, transition: Transition, priority: float | None = None, *, multiplier: float = 1.0) -> int:
         """Store a transition. Returns the index where it was stored.
 
         Args:
@@ -406,7 +409,7 @@ class ExperienceBuffer:
         # Add to PER tree if enabled
         if self._tree is not None:
             p = priority if priority is not None else self._max_priority
-            self._tree.add((p + self.epsilon) ** self.alpha)
+            self._tree.add(multiplier * (p + self.epsilon) ** self.alpha)
 
         self._ptr = (self._ptr + 1) % self.capacity
         self._size = min(self._size + 1, self.capacity)
@@ -495,7 +498,7 @@ class ExperienceBuffer:
 
         return s, a, r, ns, d, ah, nah, dt, tree_indices, weights
 
-    def update_priorities(self, tree_indices: np.ndarray, td_errors: np.ndarray) -> None:
+    def update_priorities(self, tree_indices: np.ndarray, td_errors: np.ndarray, *, multiplier: float = 1.0) -> None:
         """Update priorities based on TD errors.
 
         Args:
@@ -507,7 +510,7 @@ class ExperienceBuffer:
 
         for idx, td_error in zip(tree_indices, td_errors, strict=False):
             priority = (abs(td_error) + self.epsilon) ** self.alpha
-            self._tree.update(idx, priority)
+            self._tree.update(idx, multiplier * priority)
             self._max_priority = max(self._max_priority, abs(td_error))
 
     @property
@@ -666,7 +669,7 @@ class ReplayBuffer:
     capacity: int
     obs_shape: tuple[int, ...]
     n_step: int = 1
-    gamma: float = 0.99
+    gamma: float = LEVEL_DISCOUNT
     alpha: float = 0.0  # 0 = uniform, 0.6 = typical PER
     beta_start: float = 0.4
     beta_end: float = 1.0
@@ -695,7 +698,7 @@ class ReplayBuffer:
     _x_positions: np.ndarray = field(init=False, repr=False)
 
     # Flag history length for EpisodeCollector
-    flag_history_len: int = 10  # Number of transitions to capture before flag
+    flag_history_len: int | None = None  # Number of transitions to capture before flag
 
     # Difficulty ranges per level: {level_id: [(start, end), ...]}
     _difficulty_ranges: dict = field(init=False, repr=False)
@@ -774,33 +777,25 @@ class ReplayBuffer:
         """No-op for compatibility. Episode flushing is handled by EpisodeCollector."""
         pass
 
+    def _multiplier(self, flag: bool, done: bool, reward: float) -> float:
+        if flag:
+            return self.flag_priority_multiplier
+        if done and reward < 0:
+            return self.death_priority_multiplier
+        return 1.0
+
     def _store(self, transition: Transition) -> None:
         """Store a transition in main buffer and optionally in protected buffers."""
-        # Compute priority with asymmetric boosts
-        base_priority = self._main._max_priority if self._main._tree else 1.0
-        priority = base_priority
-
-        # Apply asymmetric priority boosts
-        if transition.flag_get and self.flag_priority_multiplier > 1.0:
-            priority = priority * self.flag_priority_multiplier
-
-        # Death transitions get priority boost to ensure learning from rare deaths
-        if transition.done and self.death_priority_multiplier > 1.0:
-            priority = priority * self.death_priority_multiplier
-
-        # Store in main buffer with computed priority
-        idx = self._main.store(transition, priority=priority)
+        multiplier = self._multiplier(transition.flag_get, transition.done, transition.reward)
+        idx = self._main.store(transition, multiplier=multiplier)
 
         # Store metadata for priority boosting (used later for update_priorities)
         self._flag_gets[idx] = transition.flag_get
         self._level_ids[idx] = transition.level_id
         self._x_positions[idx] = transition.x_pos
 
-        # Also store in protected negative buffer (death transitions)
-        # Death transitions also get priority boost in the negative buffer
-        if transition.reward < 0 and self.negative_reward_ratio > 0:
-            death_priority = base_priority * self.death_priority_multiplier if transition.done else base_priority
-            self._negative.store(transition, priority=death_priority)
+        if transition.done and transition.reward < 0 and not transition.flag_get and self.negative_reward_ratio > 0:
+            self._negative.store(transition)
 
         # Note: Flag history is tracked by EpisodeCollector, not here
 
@@ -811,7 +806,7 @@ class ReplayBuffer:
             and self.difficult_success_ratio > 0
             and self._is_in_difficult_range(transition.level_id, transition.x_pos)
         ):
-            self._difficult.store(transition, priority=priority)
+            self._difficult.store(transition)
 
     def can_sample(self, batch_size: int) -> bool:
         """Check if buffer has enough samples."""
@@ -1061,7 +1056,7 @@ class ReplayBuffer:
         - buffer_id: 0=main, 1=negative, 2=positive, 3=difficult
         - Indices with value -1 are skipped (uniform sampling fallback)
 
-        Maintains asymmetric priority: flag captures keep their boost multiplier.
+        Preserves the main buffer's flag and death multipliers.
         """
         if not self._main.uses_per:
             return  # Uniform sampling, no priorities
@@ -1092,18 +1087,17 @@ class ReplayBuffer:
             if buffer is None or not buffer.uses_per:
                 continue
 
-            base_priority = abs(td_error) + self.epsilon
+            multiplier = 1.0
 
-            # Maintain flag priority boost for main buffer
             if buffer_id == 0:
-                # For main buffer, check flag_gets metadata
-                # tree_idx is the leaf index, need to convert to data index
                 data_idx = int(tree_idx) - self.capacity + 1
-                if 0 <= data_idx < self.capacity and self._flag_gets[data_idx]:
-                    base_priority *= self.flag_priority_multiplier
+                if 0 <= data_idx < self.capacity:
+                    multiplier = self._multiplier(
+                        bool(self._flag_gets[data_idx]), bool(buffer._dones[data_idx]), float(buffer._rewards[data_idx])
+                    )
 
             # Update the appropriate buffer's tree
-            buffer.update_priorities(np.array([tree_idx], dtype=np.int64), np.array([base_priority], dtype=np.float32))
+            buffer.update_priorities(np.array([tree_idx], dtype=np.int64), np.array([td_error]), multiplier=multiplier)
 
     def update_beta(self, progress: float) -> None:
         """Update beta based on training progress (0 to 1)."""

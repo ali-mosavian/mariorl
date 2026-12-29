@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 # Default to number of CPU cores (fallback to 4 if detection fails)
 _DEFAULT_NUM_WORKERS = os.cpu_count() or 4
+LEVEL_DISCOUNT = 0.997
 
 # Type for level specification
 LevelType = Literal["sequential", "random"] | Tuple[Literal[1, 2, 3, 4, 5, 6, 7, 8], Literal[1, 2, 3, 4]]
@@ -23,7 +24,7 @@ class BufferConfig:
     capacity: int = 25_000
     batch_size: int = 32
     n_step: int = 10
-    gamma: float = 0.99
+    gamma: float = LEVEL_DISCOUNT
 
     # PER hyperparameters
     alpha: float = 0.6  # Priority exponent (0 = uniform, 1 = full prioritization)
@@ -174,7 +175,7 @@ class LearnerConfig:
 
     # Target network
     tau: float = 0.005  # Soft update rate
-    gamma: float = 0.99
+    gamma: float = LEVEL_DISCOUNT
 
     # Scheduling
     lr_schedule_steps: int = 500_000

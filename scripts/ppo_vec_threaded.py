@@ -21,6 +21,7 @@ Usage:
 
 import math
 import sys
+import json
 import time
 from pathlib import Path
 from collections import deque
@@ -32,26 +33,23 @@ import torch
 import numpy as np
 import torch.nn as nn
 
-# Enable TF32 for faster matmul on Ampere+ GPUs
-torch.set_float32_matmul_precision('high')
 from tqdm import tqdm
 import torch.nn.functional as F
 from gymnasium.spaces import Box
 from gymnasium.spaces import Discrete
 
-# Import C++ VectorMarioEnv
-sys.path.insert(0, str(Path(__file__).parent.parent / "vendor/nes-py/nes_py/nes"))
-import shutil
-shutil.copy(
-    Path(__file__).parent.parent / "vendor/nes-py/nes_py/nes/libemulator.so",
-    Path(__file__).parent.parent / "vendor/nes-py/nes_py/nes/emulator.so"
-)
-from emulator import VectorMarioEnv as CppVectorMarioEnv
-from emulator import LevelMode as CppLevelMode
-
-# Also import Python version for fallback comparison
 from gym_super_mario_bros.smb_game import LevelMode
 
+from mario_rl.core.config import LEVEL_DISCOUNT
+from mario_rl.core.level_rates import Attempt
+from mario_rl.core.level_rates import AttemptLog
+from mario_rl.core.level_rates import DistributedRates
+from mario_rl.environment.controls import BUTTONS
+from mario_rl.environment.controls import ACTION_NAMES
+from mario_rl.environment.controls import movements
+from mario_rl.environment.level_reward import DEATH_REWARD
+from mario_rl.environment.level_reward import FINISH_REWARD
+from mario_rl.environment.threaded_levels import ThreadedLevels
 from mario_rl.agent.ddqn_net import layer_init
 from mario_rl.agent.ddqn_net import DDQNBackbone
 from mario_rl.metrics.logger import MetricLogger
@@ -106,7 +104,7 @@ class FramePreprocessor(nn.Module):
 
         # Back to uint8
         x = x.clamp(0, 255).to(torch.uint8)
-        
+
         if not self.use_rgb:
             return x.squeeze(1)  # (B, 64, 64)
         else:
@@ -140,7 +138,7 @@ class GPUPreprocessor:
         self.num_stack = num_stack
         self.size = size
         self.use_rgb = use_rgb
-        
+
         # Calculate channels per frame and total channels
         self.channels_per_frame = 3 if use_rgb else 1
         self.total_channels = num_stack * self.channels_per_frame
@@ -173,7 +171,7 @@ class GPUPreprocessor:
         """
         # Transfer and permute: (B, H, W, C) -> (B, C, H, W)
         x = torch.from_numpy(np.ascontiguousarray(obs)).to(self.device, non_blocking=True)
-        x = x.permute(0, 3, 1, 2)  # (B, 3, 240, 256) uint8
+        x = x[..., :3].permute(0, 3, 1, 2)  # Crop RGBX after the transfer.
 
         # Use compiled preprocessor
         return self._preprocessor(x)
@@ -212,14 +210,14 @@ class GPUPreprocessor:
             (B, total_channels, 64, 64) uint8 tensor on GPU
         """
         frame = self._process_frame(obs)
-        
+
         if self.use_rgb:
             # frame is (B, 3, H, W), need to tile to (B, num_stack*3, H, W)
             self.frame_buffer[:] = frame.repeat(1, self.num_stack, 1, 1)
         else:
             # frame is (B, H, W), need to expand to (B, num_stack, H, W)
             self.frame_buffer[:] = frame.unsqueeze(1).expand(-1, self.num_stack, -1, -1)
-        
+
         return self.frame_buffer
 
     def reset_envs(self, obs: np.ndarray, mask: np.ndarray) -> None:
@@ -252,7 +250,7 @@ class VectorMarioEnv:
     """Vectorized Mario environment with GPU preprocessing.
 
     Wraps C++ VectorMarioEnv and provides:
-    - Action space mapping (7 SIMPLE_MOVEMENT -> 256 NES buttons)
+    - Map discrete actions to NES controller buttons
     - Frame skipping (4 frames per step, still parallel)
     - Reward shaping (death penalty, flag bonus)
     - GPU-based preprocessing (grayscale or RGB, resize, stack)
@@ -271,11 +269,6 @@ class VectorMarioEnv:
         use_rgb: If True, use RGB observations instead of grayscale
     """
 
-    # SIMPLE_MOVEMENT action mapping to NES controller buttons
-    # [NOOP, right, right+A, right+B, right+A+B, A, left]
-    # NES buttons: A=1, B=2, select=32, start=16, up=8, down=4, left=64, right=128
-    ACTION_MAP = np.array([0, 128, 129, 130, 131, 1, 64], dtype=np.uint8)
-
     def __init__(
         self,
         num_envs: int,
@@ -285,56 +278,20 @@ class VectorMarioEnv:
         frame_skip: int = 4,
         frame_stack: int = 4,
         obs_size: int = 64,
-        death_penalty: float = -475.0,
-        flag_bonus: float = 500.0,
-        action_history_len: int = 0,
+        death_penalty: float = DEATH_REWARD,
+        flag_bonus: float = FINISH_REWARD,
+        action_history_len: int = 12,
+        gamma: float = LEVEL_DISCOUNT,
+        pipes: bool | None = None,
         use_rgb: bool = False,
     ):
         self._num_envs = num_envs
-        self._frame_skip = frame_skip
-        self._death_penalty = death_penalty
-        self._flag_bonus = flag_bonus
-        self._device = device
-        self._action_history_len = action_history_len
-        self._use_rgb = use_rgb
-
-        # Map Python LevelMode to C++ LevelMode
-        cpp_level_mode = CppLevelMode.SEQUENTIAL
-        if level_mode == LevelMode.SINGLE:
-            cpp_level_mode = CppLevelMode.SINGLE
-        elif level_mode == LevelMode.RANDOM:
-            cpp_level_mode = CppLevelMode.RANDOM
-        
-        # Target level (default to 1-1)
-        target_world = 1
-        target_stage = 1
-        target_area = 1
-        if target is not None:
-            target_world, target_stage = target
-        
-        # Get ROM path
-        rom_path = str(Path(__file__).parent.parent / ".venv/lib/python3.12/site-packages/gym_super_mario_bros/roms/super-mario-bros.nes")
-        
-        # Use C++ VectorMarioEnv (parallel threading + C++ game logic)
-        self._vec = CppVectorMarioEnv(
-            rom_path,
-            num_envs,
-            level_mode=cpp_level_mode,
-            target_world=target_world,
-            target_stage=target_stage,
-            target_area=target_area,
-            auto_reset=True,
-        )
-        
-        # Get framebuffer for observations (RGBx format)
-        self._framebuffer = self._vec.screen_buffer()  # (num_envs, 240, 256, 4)
-        self._obs_buffer = self._framebuffer[:, :, :, :3]  # RGB slice (zero-copy)
-
-        # GPU preprocessor
+        self._vec = ThreadedLevels(num_envs, level_mode, target, frame_skip, gamma, flag_bonus, death_penalty)
         self._gpu = GPUPreprocessor(num_envs, frame_stack, obs_size, device, use_rgb=use_rgb)
 
         # Action history tracking (one-hot encoded)
-        self._num_actions = 7
+        self._num_actions = len(movements(target if level_mode == LevelMode.SINGLE else None, pipes))
+        self.ACTION_MAP = np.asarray(BUTTONS[: self._num_actions], dtype=np.uint8)
         if action_history_len > 0:
             self._action_history = np.zeros(
                 (num_envs, action_history_len, self._num_actions),
@@ -357,8 +314,6 @@ class VectorMarioEnv:
         self.num_envs = num_envs
 
         # Pre-allocated buffers
-        self._rewards = np.zeros(num_envs, dtype=np.float32)
-        self._terminated = np.zeros(num_envs, dtype=bool)
         self._truncated = np.zeros(num_envs, dtype=bool)
 
     @property
@@ -376,10 +331,7 @@ class VectorMarioEnv:
             observations: (num_envs, num_stack, H, W) tensor on GPU
             info: Dictionary with per-env info arrays
         """
-        self._vec.reset()
-        obs = self._obs_buffer.copy()  # Copy RGB observations
-        info = self._vec.collect_info()
-        
+        obs, info = self._vec.reset(**kwargs)
         stacked = self._gpu.reset(obs)
 
         # Reset action history
@@ -402,46 +354,11 @@ class VectorMarioEnv:
             truncated: (num_envs,) bool array (always False)
             info: Dictionary with per-env info arrays
         """
-        # Map 7-action space to NES controller buttons
         raw_actions = self.ACTION_MAP[actions]
 
-        # Frame skip with reward accumulation
-        self._rewards[:] = 0
-        self._terminated[:] = False
-
-        for _ in range(self._frame_skip):
-            # C++ step returns (rewards, terminated, truncated, info)
-            rewards, term, trunc, info = self._vec.step(raw_actions)
-            
-            # Convert to numpy if needed
-            rewards = np.asarray(rewards, dtype=np.float32)
-            term = np.asarray(term, dtype=bool)
-            
-            self._rewards += rewards
-
-            # Track terminations (auto-reset gives new obs)
-            newly_terminated = term & ~self._terminated
-            self._terminated |= term
-
-            # Clear actions for terminated envs (they reset mid-skip)
-            raw_actions = np.where(newly_terminated, 0, raw_actions)
-
-            if self._terminated.all():
-                break
-
-        # Get observations from framebuffer (RGB slice)
-        obs = self._obs_buffer.copy()
-
-        # Reward shaping
-        death_mask = self._terminated & ~np.asarray(info["flag_get"], dtype=bool)
-        self._rewards[death_mask] += self._death_penalty
-        self._rewards[np.asarray(info["flag_get"], dtype=bool)] += self._flag_bonus
-
-        # GPU preprocessing
+        obs, rewards, terminated, info = self._vec.step(raw_actions)
         stacked = self._gpu.process(obs)
-
-        # Reset frame stacks for terminated envs
-        self._gpu.reset_envs(obs, self._terminated)
+        self._gpu.reset_envs(obs, terminated)
 
         # Update action history
         if self._action_history is not None:
@@ -452,10 +369,10 @@ class VectorMarioEnv:
             for i, a in enumerate(actions):
                 self._action_history[i, -1, a] = 1.0
             # Reset history for terminated envs
-            self._action_history[self._terminated] = 0
+            self._action_history[terminated] = 0
             info["action_history"] = self._action_history.copy()
 
-        return stacked, self._rewards.copy(), self._terminated.copy(), self._truncated, info
+        return stacked, rewards, terminated, self._truncated, info
 
     def close(self):
         """Close the environment."""
@@ -795,11 +712,21 @@ def get_device() -> str:
         return "cpu"
 
 
+def profile_clock(device: str, profile: bool) -> float:
+    if profile:
+        if device == "cuda":
+            torch.cuda.synchronize()
+        elif device == "mps":
+            torch.mps.synchronize()
+    return time.perf_counter()
+
+
 @click.command()
+@click.option("--profile", is_flag=True, help="Record synchronous rollout and update timings in timing.jsonl")
 @click.option("--envs", "-n", default=16, help="Number of parallel environments")
 @click.option("--steps", default=1_000_000, help="Total training steps")
 @click.option("--lr", default=2.5e-4, help="Learning rate")
-@click.option("--gamma", default=0.99, help="Discount factor")
+@click.option("--gamma", default=LEVEL_DISCOUNT, help="Discount factor")
 @click.option("--gae-lambda", default=0.95, help="GAE lambda")
 @click.option("--clip-eps", default=0.2, help="PPO clip epsilon")
 @click.option("--clip-vloss", is_flag=True, default=True, help="Clip value loss")
@@ -813,6 +740,7 @@ def get_device() -> str:
 @click.option("--minibatch-size", default=256, help="Minibatch size for updates")
 @click.option("--update-epochs", default=4, help="Number of epochs per update")
 @click.option("--anneal-lr", is_flag=True, default=True, help="Anneal learning rate")
+@click.option("--pipes/--no-pipes", default=None, help="Enable Down. Defaults on when training includes 8-4.")
 @click.option("--action-history-len", default=12, help="Action history length (0 to disable)")
 @click.option("--level", default="sequential", help="Level mode: 'X,Y' for single, 'sequential', or 'random'")
 @click.option("--use-rgb", is_flag=True, default=False, help="Use RGB observations instead of grayscale")
@@ -837,10 +765,13 @@ def main(
     anneal_lr: bool,
     action_history_len: int,
     level: str,
+    pipes: bool | None,
     use_rgb: bool,
     save_dir: str,
+    profile: bool,
 ) -> None:
     """Train PPO with C++ threaded vectorized environments."""
+    torch.set_float32_matmul_precision("high")
     device = get_device()
     log(f"Device: {device}")
     log(f"Environments: {envs}")
@@ -901,8 +832,8 @@ def main(
         frame_skip=4,
         frame_stack=4,
         obs_size=64,
-        death_penalty=-475.0,
-        flag_bonus=500.0,
+        gamma=gamma,
+        pipes=pipes,
         action_history_len=action_history_len,
         use_rgb=use_rgb,
     )
@@ -920,7 +851,7 @@ def main(
         input_shape=obs_shape,
         num_actions=num_actions,
         feature_dim=512,
-        dropout=0.1,
+        dropout=0.0,
         action_history_len=action_history_len,
     ).to(device)
     log(f"Parameters: {sum(p.numel() for p in model.parameters()):,}")
@@ -962,7 +893,7 @@ def main(
         # Policy loss (clipped surrogate)
         log_ratio = new_log_prob - old_log_probs
         ratio = torch.exp(log_ratio)
-        
+
         # Clip fraction for monitoring (detached, won't affect gradients)
         clip_frac = ((ratio - 1.0).abs() > clip_eps).float().mean()
 
@@ -991,11 +922,9 @@ def main(
     try:
         compiled_train_step = torch.compile(train_step, mode="reduce-overhead")
         log("  ✓ Training step compiled with torch.compile")
-        use_compiled_train_step = True
     except Exception as e:
         log(f"  ⚠ Could not compile training step: {e}")
         compiled_train_step = train_step
-        use_compiled_train_step = False
 
     # Rollout buffer (on GPU)
     rollout = RolloutBuffer.create(
@@ -1009,24 +938,24 @@ def main(
 
     # Training state
     obs, info = vec_env.reset()  # obs is already on GPU
-    
+
     # Save sample observations before training
     log("Saving sample observations...")
     import PIL.Image
-    
+
     # Take one step to get varied observations across envs
     dummy_actions = np.zeros(envs, dtype=np.int64)
     obs_step, _, _, _, _ = vec_env.step(dummy_actions)
-    
+
     # Get raw RGB frames from all envs (full resolution)
-    all_rgb = vec_env._obs_buffer.copy()  # (num_envs, 240, 256, 3)
-    
+    all_rgb = vec_env._vec.screen[..., :3].copy()  # (num_envs, 240, 256, 3)
+
     # Save individual full-res RGB frames for each env
     for i in range(envs):
         img = PIL.Image.fromarray(all_rgb[i])
         img.save(run_dir / f"sample_env_{i}_rgb.png")
     log(f"  Saved {envs} individual RGB frames: sample_env_{{0..{envs-1}}}_rgb.png ({all_rgb[0].shape})")
-    
+
     # Create a grid of all environments (full resolution RGB)
     # Arrange in rows of 4
     cols = min(4, envs)
@@ -1041,10 +970,10 @@ def main(
     img_grid = PIL.Image.fromarray(grid)
     img_grid.save(run_dir / "sample_all_envs_rgb.png")
     log(f"  Saved grid of all envs: {run_dir / 'sample_all_envs_rgb.png'} ({grid.shape})")
-    
+
     # Get processed stacked frame (env 0)
     processed = obs_step[0].cpu().numpy()  # (C, 64, 64) uint8 - C is 4 (gray) or 12 (RGB)
-    
+
     if use_rgb:
         # RGB: (12, 64, 64) -> 4 RGB frames side-by-side
         # Reshape to (4, 3, 64, 64) then to (4, 64, 64, 3) for display
@@ -1056,16 +985,18 @@ def main(
         # Grayscale: (4, 64, 64) -> 4 grayscale frames side-by-side
         stacked_img = np.concatenate([processed[i] for i in range(processed.shape[0])], axis=1)  # (64, 256)
         img_stacked = PIL.Image.fromarray(stacked_img, mode='L')
-    
+
     img_stacked.save(run_dir / "sample_processed_stacked.png")
     log(f"  Saved processed stacked frames: {run_dir / 'sample_processed_stacked.png'} ({processed.shape})")
-    
+
     # Reset again for clean training start
     obs, info = vec_env.reset()
-    
+
     total_steps = 0
     num_updates = 0
     episode_count = 0
+    attempts = AttemptLog(run_dir)
+    reports = DistributedRates(run_dir, "Threaded PPO training")
     episode_rewards = np.zeros(envs)
     deaths = 0
     flags = 0
@@ -1076,10 +1007,6 @@ def main(
     env_episode_steps = np.zeros(envs, dtype=np.int64)  # Steps in current episode (resets each episode)
     env_deaths = np.zeros(envs, dtype=np.int64)    # Death count per env
     env_flags = np.zeros(envs, dtype=np.int64)     # Flag count per env
-    env_last_x_pos = np.zeros(envs, dtype=np.int64)  # X position at end of last episode per env
-    # Initialize level from reset info (SEQUENTIAL mode starts envs at staggered levels)
-    env_last_world = np.array(info["world"], dtype=np.int64)
-    env_last_stage = np.array(info["stage"], dtype=np.int64)
     env_reward_history: list[deque[float]] = [deque(maxlen=50) for _ in range(envs)]
     env_speed_history: list[deque[float]] = [deque(maxlen=50) for _ in range(envs)]
 
@@ -1100,10 +1027,6 @@ def main(
     env_action_counts = np.zeros((envs, num_actions))  # Per-env action counts
     current_lr = lr
     current_ent_coef = ent_coef_start
-    
-    # Track last completed episode's level for logging (global)
-    last_world = 1
-    last_stage = 1
 
     # Timing tracking
     rollout_time = 0.0
@@ -1128,8 +1051,11 @@ def main(
         bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}{postfix}]",
     )
 
+    vec_env._vec.profile = profile
     while total_steps < steps:
-        rollout_start = time.time()
+        vec_env._vec.backend_seconds = 0.0
+        step_seconds = 0.0
+        rollout_start = profile_clock(device, profile)
         # Anneal learning rate
         if anneal_lr:
             frac = 1.0 - total_steps / steps
@@ -1196,81 +1122,52 @@ def main(
                 env_action_counts[i, a] += 1
 
             # Step environment (obs is already on GPU)
+            if profile:
+                before = time.perf_counter()
             next_obs, rewards, terminateds, truncateds, info = vec_env.step(actions_np)
+            if profile:
+                step_seconds += time.perf_counter() - before
             dones = terminateds | truncateds
 
-            rollout.rewards[step] = torch.from_numpy(rewards).to(device)
+            rollout.rewards[step] = torch.from_numpy(rewards / FINISH_REWARD).to(device)
             rollout.dones[step] = torch.from_numpy(dones.astype(np.float32)).to(device)
 
             # Track episode stats
             episode_rewards += rewards
             env_steps += 1  # Increment step count for all envs (cumulative)
             env_episode_steps += 1  # Increment steps in current episode
-            
-            # Get final_info for terminated environments (contains pre-reset state)
-            final_info_list = info.get("final_info", None)
-            
+
             for i, done in enumerate(dones):
                 if done:
                     episode_count += 1
                     env_episodes[i] += 1
                     ep_reward = episode_rewards[i]
+                    final = info["final_info"][i]
+                    attempt = Attempt.finish(final, ep_reward, final["elapsed_ticks"], start_x=final["start_x"])
+                    attempts.record(total_steps + (step + 1) * envs, attempt)
                     reward_history.append(ep_reward)
                     env_reward_history[i].append(ep_reward)
 
-                    # Use final_info for COMPLETED episode stats (pre-reset)
-                    # This is the level the episode ended on, not the new level after reset
-                    if final_info_list is not None and final_info_list[i] is not None:
-                        fi = final_info_list[i]
-                        x_pos = int(fi["x_pos"])
-                        completed_world = int(fi["world"])
-                        completed_stage = int(fi["stage"])
-                        flag_get = bool(fi["flag_get"])
-                    else:
-                        # Fallback to current info if no final_info
-                        x_pos = int(info["x_pos"][i])
-                        completed_world = int(info["world"][i])
-                        completed_stage = int(info["stage"][i])
-                        flag_get = bool(info["flag_get"][i])
-                    
-                    game_time = int(info["time"][i])
-                    
-                    # Current level (after reset) for "where is worker now"
-                    current_world = int(info["world"][i])
-                    current_stage = int(info["stage"][i])
-                    
-                    # Track last COMPLETED level for logging
-                    last_world = completed_world
-                    last_stage = completed_stage
-                    
-                    # Reset per-env action counts when level changes
-                    # This ensures action_dist is per-level, not cumulative across levels
-                    if current_world != env_last_world[i] or current_stage != env_last_stage[i]:
-                        env_action_counts[i] = 0
-                    
-                    # Track CURRENT level for worker display
-                    env_last_world[i] = current_world
-                    env_last_stage[i] = current_stage
-
-                    # Track X position for this episode
-                    env_last_x_pos[i] = x_pos
+                    x_pos = int(final["x_pos"])
+                    completed_world = int(final["world"])
+                    completed_stage = int(final["stage"])
+                    flag_get = bool(final["flag_get"])
                     x_pos_history.append(x_pos)
-                    
+
                     # Track best X per level (global across all workers)
                     level_key = f"{completed_world}-{completed_stage}"
                     prev_level_best = level_best_x.get(level_key, 0)
                     level_best_x[level_key] = max(prev_level_best, x_pos)
-                    
+
                     # Track global best across all levels
                     was_best = x_pos > best_x_ever
                     best_x_ever = max(best_x_ever, x_pos)
 
-                    time_spent = max(1, 400 - game_time)
-                    speed = x_pos / time_spent
+                    speed = attempt.speed
                     speed_history.append(speed)
                     env_speed_history[i].append(speed)
 
-                    if ep_reward < -10:
+                    if not flag_get:
                         deaths += 1
                         env_deaths[i] += 1
                     if flag_get:
@@ -1315,6 +1212,7 @@ def main(
                     logger.flush()
 
                     # Reset per-episode trackers
+                    env_action_counts[i] = 0
                     episode_rewards[i] = 0
                     env_episode_steps[i] = 0  # Reset episode step counter
 
@@ -1322,8 +1220,8 @@ def main(
 
         rollout_pbar.close()
         total_steps += rollout_steps * envs
-        rollout_time += time.time() - rollout_start
-        update_start = time.time()
+        update_start = profile_clock(device, profile)
+        rollout_time += update_start - rollout_start
 
         # Compute advantages with GAE
         with torch.no_grad():
@@ -1353,7 +1251,7 @@ def main(
 
             for batch in batches:
                 update_pbar.update(1)
-                
+
                 # Use compiled training step
                 loss, pg_loss, v_loss, entropy_loss, clip_frac = compiled_train_step(
                     batch["obs"],
@@ -1368,7 +1266,7 @@ def main(
                     clip_eps,
                     clip_vloss,
                 )
-                
+
                 # Track clip fraction
                 clip_fractions.append(clip_frac.item())
 
@@ -1387,7 +1285,20 @@ def main(
 
         update_pbar.close()
         num_updates += 1
-        update_time += time.time() - update_start
+        end = profile_clock(device, profile)
+        update_time += end - update_start
+        if profile:
+            timing = {
+                "update": num_updates,
+                "decisions": rollout_steps * envs,
+                "backend": "native" if vec_env._vec.native else "gym",
+                "backend_seconds": vec_env._vec.backend_seconds,
+                "step_seconds": step_seconds,
+                "rollout_seconds": update_start - rollout_start,
+                "update_seconds": end - update_start,
+            }
+            with (run_dir / "timing.jsonl").open("a") as stream:
+                stream.write(json.dumps(timing) + "\n")
 
         # Compute explained variance
         with torch.no_grad():
@@ -1399,6 +1310,8 @@ def main(
 
         # Log metrics every update
         elapsed = time.time() - start_time
+        attempts.flush()
+        reports.refresh()
         sps = total_steps / elapsed
 
         roll_reward = float(np.mean(reward_history)) if reward_history else 0.0
@@ -1470,8 +1383,7 @@ def main(
                 f"SPS: {sps:.0f} | Time split: {rollout_pct:.0f}% rollout / {update_pct:.0f}% update"
             )
             # Action distribution
-            action_names = ["NOOP", "→", "→A", "→B", "→AB", "A", "←"]
-            action_str = " ".join(f"{action_names[i]}:{action_probs[i]*100:.0f}%" for i in range(num_actions))
+            action_str = " ".join(f"{ACTION_NAMES[i]}:{action_probs[i]*100:.0f}%" for i in range(num_actions))
             tqdm.write(f"     Actions: {action_str}")
 
         # Save checkpoint
@@ -1480,6 +1392,7 @@ def main(
 
     # Final save
     torch.save(model.state_dict(), run_dir / "weights_final.pt")
+    reports.refresh(final=True)
 
     pbar.close()
     coord_logger.close()

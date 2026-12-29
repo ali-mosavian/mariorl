@@ -34,6 +34,10 @@ from mario_rl.metrics.logger import MetricLogger
 from mario_rl.metrics.schema import CoordinatorMetrics
 from mario_rl.agent.ddqn_net import set_skip_weight_init
 from mario_rl.environment.factory import create_mario_env
+from mario_rl.core.config import LEVEL_DISCOUNT
+from mario_rl.core.level_rates import Attempt
+from mario_rl.core.level_rates import AttemptLog
+from mario_rl.core.level_rates import DistributedRates
 
 
 def log(msg: str) -> None:
@@ -353,11 +357,11 @@ class PPOMetrics:
 # =============================================================================
 
 
-def make_env(level: tuple, action_history_len: int):
+def make_env(level: tuple, action_history_len: int, gamma: float = LEVEL_DISCOUNT):
     """Factory function for creating Mario env."""
 
     def _init():
-        env = create_mario_env(level=level, action_history_len=action_history_len)
+        env = create_mario_env(level=level, action_history_len=action_history_len, gamma=gamma)
         return env.env  # Unwrap to get gym env
 
     return _init
@@ -367,7 +371,7 @@ def make_env(level: tuple, action_history_len: int):
 @click.option("--envs", "-n", default=8, help="Number of parallel environments")
 @click.option("--steps", default=1_000_000, help="Total training steps")
 @click.option("--lr", default=2.5e-4, help="Learning rate")
-@click.option("--gamma", default=0.99, help="Discount factor")
+@click.option("--gamma", default=LEVEL_DISCOUNT, help="Discount factor")
 @click.option("--gae-lambda", default=0.95, help="GAE lambda")
 @click.option("--clip-eps", default=0.2, help="PPO clip epsilon")
 @click.option("--clip-vloss", is_flag=True, default=True, help="Clip value loss")
@@ -439,7 +443,7 @@ def main(
     log("Creating async vectorized environment...")
     from gymnasium.vector import AsyncVectorEnv
 
-    env_fns = [make_env(level_tuple, action_history_len=action_history_len) for _ in range(envs)]
+    env_fns = [make_env(level_tuple, action_history_len, gamma) for _ in range(envs)]
     vec_env = AsyncVectorEnv(env_fns)
     log(f"Observation space: {vec_env.single_observation_space}")
     log(f"Action space: {vec_env.single_action_space}")
@@ -482,7 +486,9 @@ def main(
     current_action_history = np.zeros((envs, action_history_len, num_actions), dtype=np.float32)
 
     # Training state
-    obs, _ = vec_env.reset()
+    obs, starts = vec_env.reset()
+    attempts = AttemptLog(run_dir)
+    reports = DistributedRates(run_dir, "Async PPO training")
     total_steps = 0
     num_updates = 0
     episode_count = 0
@@ -565,21 +571,15 @@ def main(
                     ep_reward = episode_rewards[i]
                     reward_history.append(ep_reward)
 
-                    x_pos = int(infos["x_pos"][i]) if "x_pos" in infos else 0
-                    game_time = int(infos["time"][i]) if "time" in infos else 400
-                    flag_get = bool(infos["flag_get"][i]) if "flag_get" in infos else False
-
-                    x_pos_history.append(x_pos)
-                    best_x_ever = max(best_x_ever, x_pos)
-
-                    time_spent = max(1, 400 - game_time)
-                    speed = x_pos / time_spent
-                    speed_history.append(speed)
-
-                    if ep_reward < -10:
-                        deaths += 1
-                    if flag_get:
-                        flags += 1
+                    final = {key: infos[key][i] for key in ("world", "stage", "x_pos", "time", "flag_get")}
+                    elapsed_ticks = int(starts["time"][i]) - int(final["time"])
+                    attempt = Attempt.finish(final, ep_reward, elapsed_ticks, start_x=int(starts["x_pos"][i]))
+                    attempts.record(total_steps + (step + 1) * envs, attempt)
+                    x_pos_history.append(attempt.x_pos)
+                    best_x_ever = max(best_x_ever, attempt.x_pos)
+                    speed_history.append(attempt.speed)
+                    deaths += attempt.deaths
+                    flags += attempt.flags
 
                     episode_rewards[i] = 0
 
@@ -661,6 +661,8 @@ def main(
         explained_var = 1 - np.var(y_true - y_pred) / (var_y + 1e-8) if var_y > 0 else 0
 
         # Log metrics every update
+        attempts.flush()
+        reports.refresh(final=total_steps >= steps)
         elapsed = time.time() - start_time
         sps = total_steps / elapsed
 
@@ -740,8 +742,11 @@ def main(
 
     log("=" * 60)
     log("Training complete!")
-    log(f"Final rolling reward: {np.mean(reward_history):.1f}")
-    log(f"Final rolling x_pos: {np.mean(x_pos_history):.1f}")
+    if reward_history:
+        log(f"Final rolling reward: {np.mean(reward_history):.1f}")
+        log(f"Final rolling x_pos: {np.mean(x_pos_history):.1f}")
+    else:
+        log("No lives completed")
     log(f"Total flags captured: {flags}")
     log(f"Saved to: {run_dir}")
     log(f"View metrics with: uv run streamlit run mario_rl/dashboard/app.py -- --checkpoint {run_dir}")

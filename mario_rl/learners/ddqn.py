@@ -19,6 +19,7 @@ import torch
 from torch import Tensor
 import torch.nn.functional as F
 
+from mario_rl.core.config import LEVEL_DISCOUNT
 from mario_rl.models.ddqn import symexp
 from mario_rl.models.ddqn import symlog
 from mario_rl.models.protocols import DDQNModel
@@ -50,7 +51,7 @@ class DDQNLearner:
     """
 
     model: DDQNModel
-    gamma: float = 0.99
+    gamma: float = LEVEL_DISCOUNT
     n_step: int = 1
     entropy_coef: float = 0.01
 
@@ -205,6 +206,7 @@ class DDQNLearner:
             "q_mean": current_q_real.mean().item(),
             "q_max": current_q_real.max().item(),
             "td_error": td_errors.mean().item(),
+            "td_errors": td_errors,
             "target_q_mean": target_q_real.mean().item(),
             "entropy": entropy.item(),
         }

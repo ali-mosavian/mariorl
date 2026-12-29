@@ -35,6 +35,10 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from mario_rl.metrics import MetricAggregator
+from mario_rl.core.config import LEVEL_DISCOUNT
+from mario_rl.core.level_rates import AttemptLog
+from mario_rl.core.level_rates import DistributedRates
+from mario_rl.environment.controls import movements
 from mario_rl.distributed.events import format_event
 from mario_rl.distributed.events import make_endpoint
 from mario_rl.distributed.events import EventPublisher
@@ -43,6 +47,8 @@ from mario_rl.metrics import DifficultyHotspotAggregate
 from mario_rl.distributed.events import event_to_ui_message
 
 mp.set_start_method("spawn", force=True)
+
+HOTSPOTS = "difficulty_hotspots.json"
 
 # =============================================================================
 # Configuration
@@ -62,7 +68,7 @@ class Config:
     learning_rate: float = 1e-4
     lr_min: float = 1e-5
     lr_decay_steps: int = 1_000_000
-    gamma: float = 0.99
+    gamma: float = LEVEL_DISCOUNT
     tau: float = 0.004  # Soft update coefficient for target network
     max_grad_norm: float = 10.0
     weight_decay: float = 1e-4
@@ -81,7 +87,8 @@ class Config:
     input_type: str = "frames"  # "frames" (4x64x64) or "ram" (2048 bytes)
     action_history_len: int = 4  # Include previous actions in observation (default: 4)
     danger_prediction_bins: int = 16  # Auxiliary danger prediction task (default: 16)
-    sum_rewards: bool = True  # If False, use only last reward from frame skips
+    sum_rewards: bool = True
+    pipes: bool | None = None
 
     # MuZero specific
     muzero_num_simulations: int = 50  # MCTS simulations per action
@@ -111,6 +118,7 @@ def create_model_and_learner(
     If MCTS is enabled, also creates and injects the appropriate adapter
     into the learner for use by MCTSExplorer.
     """
+    num_actions = len(movements(parse_level(config.level), config.pipes))
     if config.model == "ddqn":
         from mario_rl.learners.ddqn import DDQNLearner
 
@@ -120,7 +128,7 @@ def create_model_and_learner(
 
             model = RAMDoubleDQN(
                 ram_size=2048,
-                num_actions=7,  # SIMPLE_MOVEMENT
+                num_actions=num_actions,
                 feature_dim=512,
                 hidden_dim=256,
                 dropout=0.1,
@@ -132,7 +140,7 @@ def create_model_and_learner(
             # Use model with action history and death memory support
             model = DoubleDQN(
                 input_shape=(4, 64, 64),
-                num_actions=7,  # SIMPLE_MOVEMENT
+                num_actions=num_actions,
                 feature_dim=512,
                 hidden_dim=256,
                 dropout=0.1,
@@ -166,7 +174,7 @@ def create_model_and_learner(
 
         cfg = MuZeroConfig(
             input_shape=(4, 64, 64),
-            num_actions=7,  # SIMPLE_MOVEMENT
+            num_actions=num_actions,
             latent_dim=config.latent_dim,
             num_simulations=config.muzero_num_simulations,
             discount=config.gamma,
@@ -202,7 +210,7 @@ def create_model_and_learner(
 
         cfg = DreamerConfig(
             input_shape=(4, 64, 64),
-            num_actions=7,  # SIMPLE_MOVEMENT
+            num_actions=num_actions,
             # latent_dim is computed from num_categoricals * num_classes (default: 32*32=1024)
         )
         model = DreamerModel(
@@ -299,15 +307,16 @@ def run_worker(
         events.log("Creating environment...")
         env_start = time.time()
         level = parse_level(config.level)
-        hotspot_path = run_dir / "death_hotspots.json"
+        hotspot_path = run_dir / HOTSPOTS
         env = create_snapshot_mario_env(
             level=level,
             render_frames=False,
             hotspot_path=hotspot_path,
-            checkpoint_interval=500,
             max_restores_without_progress=3,
             enabled=True,
+            gamma=config.gamma,
             sum_rewards=config.sum_rewards,
+            pipes=config.pipes,
             action_history_len=config.action_history_len,
             input_type=config.input_type,
         )
@@ -339,6 +348,7 @@ def run_worker(
         else:
             schema = DreamerMetrics
         csv_path = run_dir / f"worker_{worker_id}.csv"
+        attempts = AttemptLog(run_dir, worker_id)
         logger = MetricLogger(
             source_id=f"worker.{worker_id}",
             schema=schema,
@@ -424,7 +434,27 @@ def run_worker(
 
             # Extract game-specific metrics from step_infos (raw env info dicts)
             step_infos = info.get("step_infos", [])
-            episode_end_infos = info.get("episode_end_infos", [])
+            positions: dict[str, dict[str, list[int]]] = {"death": {}, "timeout": {}}
+            for step, step_info in enumerate(step_infos, worker.total_steps - len(step_infos) + 1):
+                if not (attempt := step_info.get("attempt")):
+                    continue
+                attempts.record(step, attempt)
+                logger.observe("speed", attempt.speed)
+                if attempt.flags:
+                    logger.count("flags")
+                    continue
+                kind = "timeout" if attempt.timeouts else "death"
+                logger.count(f"{kind}s")
+                if attempt.x_pos > 0:
+                    level_id = f"{attempt.world}-{attempt.stage}"
+                    positions[kind].setdefault(level_id, []).append(attempt.x_pos)
+            attempts.flush()
+            # A batch may include deaths on several levels and end on yet another.
+            for kind, by_level in positions.items():
+                metric = f"{kind}_positions"
+                logger.text(metric, "|".join(f"{key}:" + ",".join(map(str, xs)) for key, xs in by_level.items()))
+                for level_id, xs in by_level.items():
+                    events.publish(metric, {"level_id": level_id, "positions": xs})
 
             # Get current game state from last step's info
             if step_infos:
@@ -441,59 +471,6 @@ def run_worker(
 
             best_x = max(best_x, x_pos)
 
-            # Count deaths, timeouts, and flags
-            # Include both: deaths where we restored AND deaths where episode ended
-            deaths_this_cycle = 0
-            timeouts_this_cycle = 0
-            death_positions: list[int] = []
-            timeout_positions: list[int] = []
-            flags_this_cycle = 0
-
-            # Count deaths that were restored (from step_infos)
-            for step_info in step_infos:
-                if step_info.get("snapshot_restored", False):
-                    death_x = step_info.get("death_position", step_info.get("x_pos", 0))
-                    if death_x > 0:
-                        deaths_this_cycle += 1
-                        death_positions.append(death_x)
-
-            # Count deaths/timeouts from actual episode endings
-            for ep_info in episode_end_infos:
-                if ep_info.get("flag_get", False):
-                    # Completed level
-                    flags_this_cycle += 1
-                elif ep_info.get("is_timeout", False):
-                    # Timeout - ran out of time (not a skill failure)
-                    timeouts_this_cycle += 1
-                    timeout_x = ep_info.get("x_pos", 0)
-                    if timeout_x > 0:
-                        timeout_positions.append(timeout_x)
-                else:
-                    # Actual death (skill failure)
-                    deaths_this_cycle += 1
-                    death_x = ep_info.get("x_pos", 0)
-                    if death_x > 0:
-                        death_positions.append(death_x)
-
-            # Log deaths to CSV and publish for aggregation
-            level_id = f"{world}-{stage}"
-            if deaths_this_cycle > 0:
-                logger.count("deaths", n=deaths_this_cycle)
-                # Log death positions to CSV (format: "level:pos1,pos2,pos3")
-                positions_str = ",".join(str(p) for p in death_positions)
-                logger.text("death_positions", f"{level_id}:{positions_str}")
-                # Publish for main process aggregation
-                events.publish(
-                    "death_positions",
-                    {
-                        "level_id": level_id,
-                        "positions": death_positions,
-                    },
-                )
-            else:
-                # Clear death positions if no deaths this cycle
-                logger.text("death_positions", "")
-
             # Get stuck positions from worker and publish for aggregation
             stuck_positions = worker.get_stuck_positions()
             for stuck_level_id, stuck_pos_list in stuck_positions.items():
@@ -505,25 +482,6 @@ def run_worker(
                             "positions": stuck_pos_list,
                         },
                     )
-            if timeouts_this_cycle > 0:
-                logger.count("timeouts", n=timeouts_this_cycle)
-                # Log timeout positions to CSV (format: "level:pos1,pos2,pos3")
-                timeout_positions_str = ",".join(str(p) for p in timeout_positions)
-                logger.text("timeout_positions", f"{level_id}:{timeout_positions_str}")
-                # Publish for main process aggregation
-                events.publish(
-                    "timeout_positions",
-                    {
-                        "level_id": level_id,
-                        "positions": timeout_positions,
-                    },
-                )
-            else:
-                # Clear timeout positions if no timeouts this cycle
-                logger.text("timeout_positions", "")
-            if flags_this_cycle > 0:
-                logger.count("flags", n=flags_this_cycle)
-
             # Update game-specific metrics in logger
             logger.gauge("x_pos", x_pos)
             logger.gauge("best_x", best_x)
@@ -531,14 +489,6 @@ def run_worker(
             logger.gauge("game_time", game_time)
             logger.gauge("world", world)
             logger.gauge("stage", stage)
-
-            # Calculate speed from episode end infos (x_pos / time_spent)
-            for ep_info in episode_end_infos:
-                ep_time = ep_info.get("time", 0)
-                ep_x = ep_info.get("x_pos", 0)
-                if ep_time > 0:
-                    speed = ep_x / ep_time
-                    logger.observe("speed", speed)
 
             # Log snapshot metrics (from the wrapper)
             if hasattr(worker.env, "snapshot_stats"):
@@ -792,7 +742,7 @@ def start_monitor_thread(
 # Learning hyperparameters
 @click.option("--lr", default=2.5e-4, help="Initial learning rate")
 @click.option("--lr-end", default=1e-5, help="Final learning rate")
-@click.option("--gamma", default=0.99, help="Discount factor")
+@click.option("--gamma", default=LEVEL_DISCOUNT, help="Discount factor")
 @click.option("--n-step", default=10, help="N-step returns")
 @click.option("--tau", default=0.001, help="Soft update coefficient")
 # Worker settings
@@ -828,9 +778,10 @@ def start_monitor_thread(
     default="frames",
     help="Observation type: frames (4x64x64) or ram (2048 bytes)",
 )
+@click.option("--pipes/--no-pipes", default=None, help="Enable Down. Defaults on when training includes 8-4.")
 @click.option("--action-history", default=4, help="Length of action history to include in observation (0=disabled)")
 @click.option(
-    "--sum-rewards/--last-reward", default=True, help="Sum rewards across frame skips (default) or use only last reward"
+    "--sum-rewards/--last-reward", default=True, help="Log summed or last raw frame reward in info['raw_reward']"
 )
 # Other
 @click.option("--total-steps", default=2_000_000, help="Total training steps (for LR schedule)")
@@ -866,6 +817,7 @@ def main(
     mcts_seq_len: int,
     input_type: str,
     action_history: int,
+    pipes: bool | None,
     sum_rewards: bool,
     total_steps: int,
     no_ui: bool,
@@ -894,7 +846,7 @@ def main(
         print(f"  Action history: {action_history} steps")
     print("  Danger prediction: 16 bins (auxiliary task)")
     if not sum_rewards:
-        print("  Reward mode: last reward only (no stacking)")
+        print("  Recording raw reward from the last frame only")
 
     # Print GPU distribution
     from mario_rl.core.device import assign_device
@@ -926,6 +878,7 @@ def main(
         input_type=input_type,
         action_history_len=action_history,
         sum_rewards=sum_rewards,
+        pipes=pipes,
         muzero_num_simulations=muzero_sims,
         muzero_unroll_steps=muzero_unroll,
         muzero_td_steps=muzero_td_steps,
@@ -1059,8 +1012,9 @@ def main(
         main_csv_file.flush()
 
     # Difficulty hotspot aggregator (deaths + stuck positions) for sampling decisions
-    hotspot_path = run_dir / "difficulty_hotspots.json"
+    hotspot_path = run_dir / HOTSPOTS
     hotspot_aggregator = DifficultyHotspotAggregate.load_or_create(hotspot_path)
+    level_rates = DistributedRates(run_dir)
     last_hotspot_save = time.time()
 
     # Cleanup ZMQ on exit
@@ -1137,6 +1091,7 @@ def main(
             main_csv_file.close()
         # Save death hotspots on exit
         hotspot_aggregator.save_if_dirty()
+        level_rates.refresh(final=True)
 
     def signal_handler(sig, frame):
         if os.getpid() == main_pid:
@@ -1216,9 +1171,10 @@ def main(
                     if text:
                         print(text, flush=True)
 
-            # Periodically save death hotspots (every 30 seconds)
+            # Periodically save level statistics and death hotspots.
             now = time.time()
             if now - last_hotspot_save > 30:
+                level_rates.refresh()
                 if hotspot_aggregator.save_if_dirty():
                     # Also save difficulty ranges for workers
                     ranges_path = run_dir / "difficulty_ranges.json"

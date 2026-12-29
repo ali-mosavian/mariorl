@@ -1,14 +1,4 @@
-"""
-Mario environment wrappers.
-
-Uses the reward shaping from our forked gym-super-mario-bros:
-- time_penalty:   -0.1        Every step costs, no camping!
-- progress:       +0.5/pixel  Bonus for new forward progress
-- momentum:       scales      Bonus for sustained speed
-- powerup_loss:   -15.0       Penalty for losing powerup
-- death:          -500.0      Heavy penalty (increased from -25 to improve death learning)
-- flag:           +100.0      Ultimate goal
-"""
+"""Base game wrappers. The training factory applies LevelReward after frame skipping."""
 
 from typing import List
 from typing import Tuple

@@ -87,6 +87,9 @@ class MockLearner:
         next_states: Tensor,
         dones: Tensor,
         weights: Tensor | None = None,
+        action_histories: Tensor | None = None,
+        next_action_histories: Tensor | None = None,
+        danger_targets: Tensor | None = None,
     ) -> tuple[Tensor, dict[str, Any]]:
         q_values = self.model(states)
         q_selected = q_values.gather(1, actions.unsqueeze(1)).squeeze(1)

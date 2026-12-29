@@ -23,8 +23,7 @@ from mario_rl.dashboard.chart_helpers import make_bar_chart
 from mario_rl.dashboard.chart_helpers import make_dual_axis_chart
 from mario_rl.dashboard.chart_helpers import make_heatmap
 
-# Action names for Mario (SIMPLE_MOVEMENT: 7 actions)
-ACTION_NAMES = ["NOOP", "→", "→A", "→B", "→AB", "A", "←"]
+from mario_rl.environment.controls import ACTION_NAMES
 
 
 # Cached aggregation functions - query files directly via DuckDB
@@ -113,16 +112,21 @@ def render_levels_tab(
 def _render_level_stats_table(level_stats: dict[str, LevelStats]) -> None:
     """Render the level statistics summary table."""
     st.subheader("📊 Level Statistics")
+    if any(not s.attributable for s in level_stats.values()):
+        st.caption("Older worker summaries combine several episodes. Per-level counts are unavailable.")
+    else:
+        st.caption("Clear rate counts completed attempts from the start of each level. Snapshot retries are excluded.")
 
     rows = []
     for level, stats in sorted(level_stats.items(), key=lambda x: level_sort_key(x[0])):
         rows.append(
             {
                 "Level": level,
-                "Episodes": stats.episodes,
+                "Attempts": stats.episodes if stats.attributable else None,
+                "Clears": stats.flags if stats.attributable else None,
+                "Clear %": round(100 * stats.flags / stats.episodes, 2) if stats.episodes else None,
                 "Best X": stats.best_x,
-                "Deaths": stats.deaths,
-                "Flags": stats.flags,
+                "Deaths": stats.deaths if stats.attributable else None,
                 "Avg Reward": f"{stats.avg_reward:.1f}",
                 "Min R": f"{stats.min_reward:.1f}",
                 "Max R": f"{stats.max_reward:.1f}",
@@ -389,7 +393,9 @@ def _render_level_action_heatmap(level: str, action_data: dict[str, list]) -> No
         x_labels = [f"{int(d.steps // 1000)}k" for d in sampled]
         num_actions = len(sampled[0].percentages) if sampled else len(ACTION_NAMES)
         z_data = [[d.percentages[action_idx] for d in sampled] for action_idx in range(num_actions)]
-        y_labels = ACTION_NAMES[:num_actions]
+        y_labels = list(ACTION_NAMES[:num_actions])
+        if num_actions == 12:
+            y_labels = [*ACTION_NAMES[:7], "←A", "←B", "←AB", "↓", "↑"]
 
         fig = make_heatmap(
             z_data=z_data,
@@ -403,8 +409,8 @@ def _render_level_action_heatmap(level: str, action_data: dict[str, list]) -> No
 
         # Current top actions
         latest = level_data[-1].percentages
-        top_idx = sorted(range(len(ACTION_NAMES)), key=lambda i: latest[i], reverse=True)[:3]
-        top_actions = ", ".join(f"{ACTION_NAMES[i]} ({latest[i]:.0f}%)" for i in top_idx)
+        top_idx = sorted(range(num_actions), key=lambda i: latest[i], reverse=True)[:3]
+        top_actions = ", ".join(f"{y_labels[i]} ({latest[i]:.0f}%)" for i in top_idx)
         st.caption(f"🏆 Current: {top_actions}")
     else:
         st.info("⏳ Not enough action data")
@@ -604,8 +610,8 @@ def _render_hotspots_summary(
             sorted_level_coverage = sorted(level_coverage.items(), key=lambda x: level_sort_key(x[0]))
 
             fig = make_bar_chart(
-                x=[l[0] for l in sorted_level_coverage],
-                y=[l[1] for l in sorted_level_coverage],
+                x=[level for level, _ in sorted_level_coverage],
+                y=[coverage for _, coverage in sorted_level_coverage],
                 title="",
                 height=200,
                 color=COLORS["peach"],

@@ -59,6 +59,7 @@ class GameSnapshot:
     observation: np.ndarray
     frame_queue: tuple  # Tuple of np.ndarray frames (immutable)
     nes_state: np.ndarray
+    info: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
