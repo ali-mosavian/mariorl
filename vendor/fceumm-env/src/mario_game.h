@@ -29,6 +29,7 @@ constexpr uint16_t Y_VIEWPORT = 0x00B5;
 constexpr uint16_t PLAYER_STATUS = 0x0756;
 constexpr uint16_t PLAYER_STATE = 0x000E;
 constexpr uint16_t GAMEPLAY_MODE = 0x0770;
+constexpr uint16_t OPERATION_MODE = 0x0772;
 constexpr uint16_t FLOAT_STATE = 0x001D;
 constexpr uint16_t PRELEVEL_TIMER = 0x07A0;
 constexpr uint16_t CHANGE_AREA_TIMER = 0x06DE;
@@ -68,7 +69,8 @@ public:
     int time_last = 0;
     int x_position_last = 0;
 
-    MarioGame(uint8_t *ram_ptr) : ram(ram_ptr) {}
+    MarioGame(uint8_t *ram_ptr)
+: ram(ram_ptr) {}
 
     // -- RAM Reading ------------------------------------------------------
 
@@ -112,6 +114,7 @@ public:
 
     int player_status() const { return ram[RAM::PLAYER_STATUS]; }
     int player_state() const { return ram[RAM::PLAYER_STATE]; }
+    int operation_mode() const { return ram[RAM::OPERATION_MODE]; }
 
     // -- State Queries ----------------------------------------------------
 

@@ -8,20 +8,16 @@ This script verifies that different reset modes work correctly by:
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import numpy as np
 
-# Add vendor path for mario_single_env import
-sys.path.insert(0, str(Path(__file__).parent.parent / "vendor" / "fceumm-env"))
+from gym_super_mario_bros.roms import rom_path as game_path
 import mario_single_env
 
 
 def test_sequential_mode() -> tuple[list[tuple[int, int]], list[np.ndarray]]:
     """Test sequential reset mode through multiple levels."""
-    rom_path = find_rom()
+    rom_path = game_path(False, "vanilla")
     print(f"Loading ROM: {rom_path}")
     env = mario_single_env.MarioSingleEnv(rom_path)
     
@@ -60,7 +56,7 @@ def test_sequential_mode() -> tuple[list[tuple[int, int]], list[np.ndarray]]:
 
 def test_random_mode() -> tuple[list[tuple[int, int]], list[np.ndarray]]:
     """Test random reset mode with different levels."""
-    rom_path = find_rom()
+    rom_path = game_path(False, "vanilla")
     print(f"Loading ROM: {rom_path}")
     env = mario_single_env.MarioSingleEnv(rom_path)
     
@@ -88,18 +84,6 @@ def test_random_mode() -> tuple[list[tuple[int, int]], list[np.ndarray]]:
     return levels_visited, screenshots
 
 
-def find_rom() -> str:
-    """Find the Super Mario Bros ROM."""
-    rom_candidates = [
-        Path(__file__).parent.parent / "tas_data" / "smb_original.nes",
-        Path(__file__).parent.parent / ".venv" / "lib" / "python3.12" / "site-packages" / "gym_super_mario_bros" / "roms" / "super-mario-bros.nes",
-    ]
-    
-    for candidate in rom_candidates:
-        if candidate.exists():
-            return str(candidate)
-    
-    raise FileNotFoundError(f"ROM not found. Tried: {[str(c) for c in rom_candidates]}")
 
 
 def create_grid_visualization(

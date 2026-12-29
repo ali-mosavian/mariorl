@@ -8,34 +8,16 @@ This script verifies that MarioSingleEnv works correctly by:
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import numpy as np
 
-# Add vendor path for mario_single_env import
-sys.path.insert(0, str(Path(__file__).parent.parent / "vendor" / "fceumm-env"))
+from gym_super_mario_bros.roms import rom_path as game_path
 import mario_single_env
 
 
 def test_all_levels() -> None:
     """Test all 32 Mario levels with before/after reset comparison."""
-    # Try to find the ROM in common locations
-    rom_candidates = [
-        Path(__file__).parent.parent / "tas_data" / "smb_original.nes",
-        Path(__file__).parent.parent / ".venv" / "lib" / "python3.12" / "site-packages" / "gym_super_mario_bros" / "roms" / "super-mario-bros.nes",
-    ]
-    
-    rom_path = None
-    for candidate in rom_candidates:
-        if candidate.exists():
-            rom_path = str(candidate)
-            break
-    
-    if rom_path is None:
-        raise FileNotFoundError(f"ROM not found. Tried: {[str(c) for c in rom_candidates]}")
-    
+    rom_path = game_path(False, "vanilla")
     print(f"Loading ROM: {rom_path}")
     env = mario_single_env.MarioSingleEnv(rom_path)
     

@@ -19,16 +19,16 @@ VectorMarioFCEUMMEnv::VectorMarioFCEUMMEnv(
     float reward_min,
     float reward_max
 )
-    : rom_path_(rom_path),
-      num_envs_(num_envs),
-      level_mode_(level_mode),
-      default_level_(default_level),
-      auto_reset_(auto_reset),
-      reward_min_(reward_min),
-      reward_max_(reward_max),
-      current_levels_(num_envs),
-      done_(num_envs, false),
-      rng_(std::random_device{}())
+: rom_path_(rom_path)
+, num_envs_(num_envs)
+, level_mode_(level_mode)
+, default_level_(default_level)
+, auto_reset_(auto_reset)
+, reward_min_(reward_min)
+, reward_max_(reward_max)
+, current_levels_(num_envs)
+, done_(num_envs, false)
+, rng_(std::random_device{}())
 {
     // Create vectorized emulator
     vec_emu_ = std::make_unique<VectorFCEUMMEmulator>(rom_path, num_envs);

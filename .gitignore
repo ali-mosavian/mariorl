@@ -102,7 +102,10 @@ Thumbs.db
 .DS_Store
 
 # Vendor/development copies
-vendor/
+vendor/*
+!vendor/fceumm-env/
+!vendor/libretro-fceumm/
+*.o
 
 # Benchmark scripts (experimental)
 benchmark*.py
