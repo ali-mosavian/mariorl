@@ -6,11 +6,13 @@ import plotly.graph_objects as go
 
 from mario_rl.dashboard.aggregators import DeathDistPoint
 from mario_rl.dashboard.aggregators import LevelStats
+from mario_rl.dashboard.aggregators import XPosProgressPoint
 from mario_rl.dashboard.aggregators import aggregate_action_distribution_direct
 from mario_rl.dashboard.aggregators import aggregate_death_distribution_direct
 from mario_rl.dashboard.aggregators import aggregate_death_hotspots_direct
 from mario_rl.dashboard.aggregators import aggregate_level_stats_direct
 from mario_rl.dashboard.aggregators import aggregate_rate_data_direct
+from mario_rl.dashboard.aggregators import aggregate_xpos_progress_direct
 from mario_rl.dashboard.aggregators import level_sort_key
 from mario_rl.dashboard.aggregators import load_difficulty_ranges
 from mario_rl.dashboard.aggregators import sample_data
@@ -26,34 +28,42 @@ ACTION_NAMES = ["NOOP", "→", "→A", "→B", "→AB", "A", "←"]
 
 
 # Cached aggregation functions - query files directly via DuckDB
-@st.cache_data(ttl=5)
+# Use st.cache_resource instead of st.cache_data because the return values
+# contain dataclass objects that pickle can't serialize reliably with numpy types.
+# cache_resource stores references without pickling, which is fine since we don't mutate.
+@st.cache_resource(ttl=5)
 def _cached_level_stats(checkpoint_dir: str) -> dict[str, LevelStats]:
     return aggregate_level_stats_direct(checkpoint_dir)
 
 
-@st.cache_data(ttl=5)
+@st.cache_resource(ttl=5)
 def _cached_action_distribution(checkpoint_dir: str) -> dict[str, list]:
     return aggregate_action_distribution_direct(checkpoint_dir)
 
 
-@st.cache_data(ttl=5)
+@st.cache_resource(ttl=5)
 def _cached_rate_data(checkpoint_dir: str) -> dict[str, list]:
     return aggregate_rate_data_direct(checkpoint_dir)
 
 
-@st.cache_data(ttl=5)
+@st.cache_resource(ttl=5)
 def _cached_death_distribution(checkpoint_dir: str) -> dict[str, list[DeathDistPoint]]:
     return aggregate_death_distribution_direct(checkpoint_dir)
 
 
-@st.cache_data(ttl=5)
+@st.cache_resource(ttl=5)
 def _cached_death_hotspots(checkpoint_dir: str) -> dict[str, dict[int, int]]:
     return aggregate_death_hotspots_direct(checkpoint_dir)
 
 
-@st.cache_data(ttl=5)
+@st.cache_resource(ttl=5)
 def _cached_difficulty_ranges(checkpoint_dir: str) -> dict[str, list[tuple[int, int]]]:
     return load_difficulty_ranges(checkpoint_dir)
+
+
+@st.cache_resource(ttl=5)
+def _cached_xpos_progress(checkpoint_dir: str) -> dict[str, list[XPosProgressPoint]]:
+    return aggregate_xpos_progress_direct(checkpoint_dir)
 
 
 def render_levels_tab(
@@ -70,6 +80,7 @@ def render_levels_tab(
     rate_data = _cached_rate_data(checkpoint_dir)
     death_dist_data = _cached_death_distribution(checkpoint_dir)
     difficulty_ranges = _cached_difficulty_ranges(checkpoint_dir)
+    xpos_progress = _cached_xpos_progress(checkpoint_dir)
 
     # Get death hotspots from CSV if not provided (for summary table)
     if death_hotspots is None or len(death_hotspots) == 0:
@@ -90,7 +101,9 @@ def render_levels_tab(
     # Per-level analysis section
     st.divider()
     st.subheader("🎮 Per-Level Analysis: Actions, Deaths & Difficulty")
-    _render_per_level_analysis(level_stats, action_data, rate_data, death_dist_data, death_hotspots, difficulty_ranges)
+    _render_per_level_analysis(
+        level_stats, action_data, rate_data, death_dist_data, death_hotspots, difficulty_ranges, xpos_progress
+    )
 
     # Global hotspots summary (deaths and difficulty)
     if death_hotspots or difficulty_ranges:
@@ -264,8 +277,9 @@ def _render_per_level_analysis(
     death_dist_data: dict[str, list[DeathDistPoint]],
     death_hotspots: dict[str, dict[int, int]] | None,
     difficulty_ranges: dict[str, list[tuple[int, int]]] | None = None,
+    xpos_progress: dict[str, list[XPosProgressPoint]] | None = None,
 ) -> None:
-    """Render per-level analysis with actions, deaths, difficulty, and rates side by side."""
+    """Render per-level analysis with actions, deaths, difficulty, rates and x position progress."""
 
     # Get all levels from all data sources
     all_levels: set[str] = set()
@@ -277,6 +291,8 @@ def _render_per_level_analysis(
         all_levels.update(death_hotspots.keys())
     if difficulty_ranges:
         all_levels.update(difficulty_ranges.keys())
+    if xpos_progress:
+        all_levels.update(xpos_progress.keys())
 
     if not all_levels:
         st.info("⏳ No level data available yet...")
@@ -297,10 +313,13 @@ def _render_per_level_analysis(
 
     st.divider()
 
-    # Render each level as a row with 4 columns: actions, deaths barchart, difficulty, rates
+    # Render each level as a row with 5 columns: xpos progress, actions, deaths barchart, difficulty, rates
     for level in sorted_levels:
         st.markdown(f"### Level {level}")
-        col_actions, col_deaths, col_difficulty, col_rates = st.columns(4)
+        col_xpos, col_actions, col_deaths, col_difficulty, col_rates = st.columns(5)
+
+        with col_xpos:
+            _render_level_xpos_progress_chart(level, xpos_progress)
 
         with col_actions:
             _render_level_action_heatmap(level, action_data)
@@ -315,6 +334,50 @@ def _render_per_level_analysis(
             _render_level_rate_chart(level, rate_data)
 
         st.divider()
+
+
+def _render_level_xpos_progress_chart(
+    level: str,
+    xpos_progress: dict[str, list[XPosProgressPoint]] | None,
+) -> None:
+    """Render X position progress (rolling average) chart for a single level."""
+    if xpos_progress and level in xpos_progress and len(xpos_progress[level]) >= 2:
+        level_data = sorted(xpos_progress[level], key=lambda x: x.steps)
+        sampled = sample_data(level_data, max_points=30)
+
+        x_labels = [f"{int(d.steps // 1000)}k" for d in sampled]
+        avg_x_values = [d.avg_x_pos for d in sampled]
+        max_x_values = [d.max_x_pos for d in sampled]
+        ep_counts = [d.episode_count for d in sampled]
+
+        smoothing = st.session_state.get("chart_smoothing", 0.0)
+        fig = make_dual_axis_chart(
+            x=x_labels,
+            y1=avg_x_values,
+            y2=ep_counts,
+            name1="📍 Avg X",
+            name2="📊 Episodes",
+            title="📈 X Position Progress",
+            y1_title="X Position",
+            y2_title="Episodes",
+            color1=COLORS["green"],
+            color2=COLORS["sky"],
+            height=250,
+            y1_extra=max_x_values,
+            name1_extra="🏆 Max X",
+            color1_extra=COLORS["teal"],
+            smoothing=smoothing,
+        )
+        st.plotly_chart(fig, use_container_width=True, key=f"xpos_{level}")
+
+        # Current stats
+        st.caption(
+            f"📍 Avg: {avg_x_values[-1]:.0f} | "
+            f"🏆 Max: {max_x_values[-1]} | "
+            f"📊 Eps: {ep_counts[-1]}"
+        )
+    else:
+        st.info("⏳ Not enough X position data")
 
 
 def _render_level_action_heatmap(level: str, action_data: dict[str, list]) -> None:
@@ -425,6 +488,7 @@ def _render_level_rate_chart(level: str, rate_data: dict[str, list]) -> None:
         timeouts_per_ep = [d.timeouts_per_episode for d in sampled]
         completion_rates = [d.completion_rate for d in sampled]
 
+        smoothing = st.session_state.get("chart_smoothing", 0.0)
         fig = make_dual_axis_chart(
             x=x_labels,
             y1=deaths_per_ep,
@@ -437,6 +501,7 @@ def _render_level_rate_chart(level: str, rate_data: dict[str, list]) -> None:
             height=250,
             y1_extra=timeouts_per_ep,
             name1_extra="⏰ Timeouts/Ep",
+            smoothing=smoothing,
         )
         st.plotly_chart(fig, use_container_width=True, key=f"rates_{level}")
 

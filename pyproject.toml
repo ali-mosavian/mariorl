@@ -28,6 +28,7 @@ dependencies = [
     "opencv-python>=4.11.0.86",
     "streamlit>=1.52.2",
     "plotly>=6.5.1",
+    "blessed>=1.30.0",
 ]
 
 [project.optional-dependencies]

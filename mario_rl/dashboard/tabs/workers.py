@@ -10,6 +10,9 @@ from mario_rl.dashboard.chart_helpers import COLORS
 from mario_rl.dashboard.aggregators import sample_data
 from mario_rl.dashboard.chart_helpers import GRID_STYLE
 from mario_rl.dashboard.chart_helpers import DARK_LAYOUT
+from mario_rl.dashboard.chart_helpers import RAW_DATA_OPACITY
+from mario_rl.dashboard.chart_helpers import apply_smoothing
+from mario_rl.dashboard.chart_helpers import hex_to_rgba
 from mario_rl.dashboard.chart_helpers import make_heatmap
 
 # Action names for Mario (SIMPLE_MOVEMENT: 7 actions)
@@ -274,20 +277,47 @@ def _render_worker_chart(
     # Log scale toggle using a small toggle in the title row
     log_scale = st.toggle("📈", key=f"{chart_key}_log", help="Log Y scale")
 
+    smoothing = st.session_state.get("chart_smoothing", 0.0)
     fig = go.Figure()
 
     for i, (wid, df) in enumerate(sorted(workers.items())):
         if len(df) > 0 and column in df.columns:
             x = df.get(x_column, range(len(df)))
-            fig.add_trace(
-                go.Scatter(
-                    x=x,
-                    y=df[column],
-                    name=f"W{wid}",
-                    line={"color": colors[i % len(colors)], "width": 1.5},
-                    opacity=0.8,
+            color = colors[i % len(colors)]
+
+            if smoothing > 0:
+                # Raw data (faded)
+                fig.add_trace(
+                    go.Scatter(
+                        x=x,
+                        y=df[column],
+                        name=f"W{wid} (raw)",
+                        line={"color": hex_to_rgba(color, RAW_DATA_OPACITY), "width": 1},
+                        showlegend=False,
+                        hoverinfo="skip",
+                    )
                 )
-            )
+                # Smoothed data
+                y_smooth = apply_smoothing(df[column], smoothing)
+                fig.add_trace(
+                    go.Scatter(
+                        x=x,
+                        y=y_smooth,
+                        name=f"W{wid}",
+                        line={"color": color, "width": 1.5},
+                        opacity=0.8,
+                    )
+                )
+            else:
+                fig.add_trace(
+                    go.Scatter(
+                        x=x,
+                        y=df[column],
+                        name=f"W{wid}",
+                        line={"color": color, "width": 1.5},
+                        opacity=0.8,
+                    )
+                )
 
     x_title = "Episode" if x_column == "episodes" else "Steps"
     y_type = "log" if log_scale else "linear"
@@ -309,20 +339,47 @@ def _render_worker_chart(
 
 def _render_epsilon_chart(workers: dict[int, pd.DataFrame], colors: list[str]) -> None:
     """Render epsilon decay chart by worker."""
+    smoothing = st.session_state.get("chart_smoothing", 0.0)
     fig = go.Figure()
 
     for i, (wid, df) in enumerate(sorted(workers.items())):
         if len(df) > 0 and "epsilon" in df.columns:
             x_axis = df["steps"] if "steps" in df.columns else df.get("episodes", range(len(df)))
-            fig.add_trace(
-                go.Scatter(
-                    x=x_axis,
-                    y=df["epsilon"],
-                    name=f"W{wid}",
-                    line={"color": colors[i % len(colors)], "width": 1.5},
-                    opacity=0.8,
+            color = colors[i % len(colors)]
+
+            if smoothing > 0:
+                # Raw data (faded)
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_axis,
+                        y=df["epsilon"],
+                        name=f"W{wid} (raw)",
+                        line={"color": hex_to_rgba(color, RAW_DATA_OPACITY), "width": 1},
+                        showlegend=False,
+                        hoverinfo="skip",
+                    )
                 )
-            )
+                # Smoothed data
+                y_smooth = apply_smoothing(df["epsilon"], smoothing)
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_axis,
+                        y=y_smooth,
+                        name=f"W{wid}",
+                        line={"color": color, "width": 1.5},
+                        opacity=0.8,
+                    )
+                )
+            else:
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_axis,
+                        y=df["epsilon"],
+                        name=f"W{wid}",
+                        line={"color": color, "width": 1.5},
+                        opacity=0.8,
+                    )
+                )
 
     fig.update_layout(
         title="Epsilon by Worker (vs Steps)",
@@ -339,6 +396,7 @@ def _render_epsilon_chart(workers: dict[int, pd.DataFrame], colors: list[str]) -
 
 def _render_beta_or_buffer_chart(workers: dict[int, pd.DataFrame], colors: list[str]) -> None:
     """Render PER beta chart (or fallback to buffer size)."""
+    smoothing = st.session_state.get("chart_smoothing", 0.0)
     fig = go.Figure()
     has_beta = False
 
@@ -346,15 +404,39 @@ def _render_beta_or_buffer_chart(workers: dict[int, pd.DataFrame], colors: list[
         if len(df) > 0 and "per_beta" in df.columns:
             has_beta = True
             x_axis = df["steps"] if "steps" in df.columns else df.get("episodes", range(len(df)))
-            fig.add_trace(
-                go.Scatter(
-                    x=x_axis,
-                    y=df["per_beta"],
-                    name=f"W{wid}",
-                    line={"color": colors[i % len(colors)], "width": 1.5},
-                    opacity=0.8,
+            color = colors[i % len(colors)]
+
+            if smoothing > 0:
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_axis,
+                        y=df["per_beta"],
+                        name=f"W{wid} (raw)",
+                        line={"color": hex_to_rgba(color, RAW_DATA_OPACITY), "width": 1},
+                        showlegend=False,
+                        hoverinfo="skip",
+                    )
                 )
-            )
+                y_smooth = apply_smoothing(df["per_beta"], smoothing)
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_axis,
+                        y=y_smooth,
+                        name=f"W{wid}",
+                        line={"color": color, "width": 1.5},
+                        opacity=0.8,
+                    )
+                )
+            else:
+                fig.add_trace(
+                    go.Scatter(
+                        x=x_axis,
+                        y=df["per_beta"],
+                        name=f"W{wid}",
+                        line={"color": color, "width": 1.5},
+                        opacity=0.8,
+                    )
+                )
 
     if has_beta:
         fig.update_layout(
@@ -372,15 +454,40 @@ def _render_beta_or_buffer_chart(workers: dict[int, pd.DataFrame], colors: list[
         fig = go.Figure()
         for i, (wid, df) in enumerate(sorted(workers.items())):
             if len(df) > 0 and "buffer_size" in df.columns:
-                fig.add_trace(
-                    go.Scatter(
-                        x=df.get("episodes", range(len(df))),
-                        y=df["buffer_size"],
-                        name=f"W{wid}",
-                        line={"color": colors[i % len(colors)], "width": 1.5},
-                        opacity=0.8,
+                color = colors[i % len(colors)]
+                x_axis = df.get("episodes", range(len(df)))
+
+                if smoothing > 0:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=x_axis,
+                            y=df["buffer_size"],
+                            name=f"W{wid} (raw)",
+                            line={"color": hex_to_rgba(color, RAW_DATA_OPACITY), "width": 1},
+                            showlegend=False,
+                            hoverinfo="skip",
+                        )
                     )
-                )
+                    y_smooth = apply_smoothing(df["buffer_size"], smoothing)
+                    fig.add_trace(
+                        go.Scatter(
+                            x=x_axis,
+                            y=y_smooth,
+                            name=f"W{wid}",
+                            line={"color": color, "width": 1.5},
+                            opacity=0.8,
+                        )
+                    )
+                else:
+                    fig.add_trace(
+                        go.Scatter(
+                            x=x_axis,
+                            y=df["buffer_size"],
+                            name=f"W{wid}",
+                            line={"color": color, "width": 1.5},
+                            opacity=0.8,
+                        )
+                    )
 
         fig.update_layout(
             title="Buffer Size by Worker",
@@ -405,24 +512,52 @@ def _render_protected_buffer_charts(workers: dict[int, pd.DataFrame], colors: li
         st.info("⏳ Protected buffer tracking not yet available...")
         return
 
+    smoothing = st.session_state.get("chart_smoothing", 0.0)
+
     # Create 4 columns for the buffer charts
     col1, col2, col3, col4 = st.columns(4)
+
+    # Helper function to add traces with optional smoothing
+    def add_worker_trace(fig: go.Figure, df: pd.DataFrame, column: str, color: str, wid: int) -> None:
+        x_axis = df["steps"] if "steps" in df.columns else range(len(df))
+        if smoothing > 0:
+            fig.add_trace(
+                go.Scatter(
+                    x=x_axis,
+                    y=df[column],
+                    name=f"W{wid} (raw)",
+                    line={"color": hex_to_rgba(color, RAW_DATA_OPACITY), "width": 1},
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+            y_smooth = apply_smoothing(df[column], smoothing)
+            fig.add_trace(
+                go.Scatter(
+                    x=x_axis,
+                    y=y_smooth,
+                    name=f"W{wid}",
+                    line={"color": color, "width": 1.5},
+                    opacity=0.8,
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=x_axis,
+                    y=df[column],
+                    name=f"W{wid}",
+                    line={"color": color, "width": 1.5},
+                    opacity=0.8,
+                )
+            )
 
     # Main buffer (buffer_size)
     with col1:
         fig = go.Figure()
         for i, (wid, df) in enumerate(sorted(workers.items())):
             if len(df) > 0 and "buffer_size" in df.columns:
-                x_axis = df["steps"] if "steps" in df.columns else range(len(df))
-                fig.add_trace(
-                    go.Scatter(
-                        x=x_axis,
-                        y=df["buffer_size"],
-                        name=f"W{wid}",
-                        line={"color": colors[i % len(colors)], "width": 1.5},
-                        opacity=0.8,
-                    )
-                )
+                add_worker_trace(fig, df, "buffer_size", colors[i % len(colors)], wid)
         fig.update_layout(
             title="📦 Main Buffer",
             height=220,
@@ -439,16 +574,7 @@ def _render_protected_buffer_charts(workers: dict[int, pd.DataFrame], colors: li
         fig = go.Figure()
         for i, (wid, df) in enumerate(sorted(workers.items())):
             if len(df) > 0 and "buf_neg" in df.columns:
-                x_axis = df["steps"] if "steps" in df.columns else range(len(df))
-                fig.add_trace(
-                    go.Scatter(
-                        x=x_axis,
-                        y=df["buf_neg"],
-                        name=f"W{wid}",
-                        line={"color": colors[i % len(colors)], "width": 1.5},
-                        opacity=0.8,
-                    )
-                )
+                add_worker_trace(fig, df, "buf_neg", colors[i % len(colors)], wid)
         fig.update_layout(
             title="💀 Death Buffer",
             height=220,
@@ -465,16 +591,7 @@ def _render_protected_buffer_charts(workers: dict[int, pd.DataFrame], colors: li
         fig = go.Figure()
         for i, (wid, df) in enumerate(sorted(workers.items())):
             if len(df) > 0 and "buf_pos" in df.columns:
-                x_axis = df["steps"] if "steps" in df.columns else range(len(df))
-                fig.add_trace(
-                    go.Scatter(
-                        x=x_axis,
-                        y=df["buf_pos"],
-                        name=f"W{wid}",
-                        line={"color": colors[i % len(colors)], "width": 1.5},
-                        opacity=0.8,
-                    )
-                )
+                add_worker_trace(fig, df, "buf_pos", colors[i % len(colors)], wid)
         fig.update_layout(
             title="🏁 Flag Buffer",
             height=220,
@@ -491,16 +608,7 @@ def _render_protected_buffer_charts(workers: dict[int, pd.DataFrame], colors: li
         fig = go.Figure()
         for i, (wid, df) in enumerate(sorted(workers.items())):
             if len(df) > 0 and "buf_diff" in df.columns:
-                x_axis = df["steps"] if "steps" in df.columns else range(len(df))
-                fig.add_trace(
-                    go.Scatter(
-                        x=x_axis,
-                        y=df["buf_diff"],
-                        name=f"W{wid}",
-                        line={"color": colors[i % len(colors)], "width": 1.5},
-                        opacity=0.8,
-                    )
-                )
+                add_worker_trace(fig, df, "buf_diff", colors[i % len(colors)], wid)
         fig.update_layout(
             title="⚠️ Hard Section Buffer",
             height=220,

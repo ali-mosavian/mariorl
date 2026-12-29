@@ -73,6 +73,17 @@ def render_sidebar() -> tuple[str, int]:
 
         refresh_sec = st.slider("Refresh interval (sec)", 2, 30, 5)
 
+        # Chart smoothing slider (wandb-style)
+        st.session_state.chart_smoothing = st.slider(
+            "Chart smoothing",
+            min_value=0.0,
+            max_value=0.99,
+            value=st.session_state.get("chart_smoothing", 0.0),
+            step=0.01,
+            help="Exponential moving average smoothing (0 = no smoothing, higher = more smoothing). "
+            "Shows raw data as faded line and smoothed data as solid line.",
+        )
+
         st.divider()
 
         if st.button("🔄 Manual Refresh", use_container_width=True):
