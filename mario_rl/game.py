@@ -66,10 +66,13 @@ def enter_level(env: Game, level: Level, render: bool = False) -> int:
     raise RuntimeError(f"Expected {level}, reached {(env.world, env.stage)}")
 
 
-def position(env: Game) -> int:
+def signed_x(x: int) -> int:
     # A wrong passage in a looping castle can scroll the camera left of the level origin.
-    x = int(env.x_pos)
     return x - 0x10000 if x >= 0x8000 else x
+
+
+def position(env: Game) -> int:
+    return signed_x(int(env.x_pos))
 
 
 def terminal(env: Game) -> bool:

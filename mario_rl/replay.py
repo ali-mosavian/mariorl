@@ -13,6 +13,7 @@ from .policy import observe
 from .rewards import DEATH
 from .rewards import DISCOUNT
 from .rewards import FINISH
+from .rewards import failure_return
 from .runtime import Run
 from .trajectories import Result
 
@@ -69,7 +70,7 @@ def expand(path: Path, dest: Path) -> dict:
         np.bitwise_xor.accumulate(ram, axis=0, out=ram)
     outcome = result[simulation]
     # The value loss is masked for nonterminal results. There is no guessed reward for a timeout.
-    target = DEATH - (x_positions(ram)[ix].astype(np.float32) - 40) * 0.05
+    target = failure_return(x_positions(ram)[ix].astype(np.float32))
     won = outcome == Result.WIN
     target[won] += (FINISH - DEATH) * DISCOUNT ** (steps[won] - 1)
     np.savez(

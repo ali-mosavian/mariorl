@@ -94,7 +94,7 @@ class Training:
             targets = Targets.load(demos(out, True), [], self.device)
         self.fit(targets, "Pretraining", 210, 0.0001, out / "pretrained.pt")
 
-    def selfplay(self) -> None:
+    def selfplay(self, *, use_value: bool = False) -> None:
         out = self.run.out
         delays = (0, 1, 4, 12, 30)
         with self.run.stage("pretrained greedy starts"):
@@ -104,7 +104,7 @@ class Training:
             write_json(out / "pretrained-starts.json", baseline)
             print(f"Before search {baseline['clears']}/{baseline['starts']} greedy starts", flush=True)
         with self.run.stage("guided self-play and openings"):
-            jobs = [self.run.submit(play, out, level, d) for d in delays for level in LEVELS]
+            jobs = [self.run.submit(play, out, level, d, use_value) for d in delays for level in LEVELS]
             late = self.run.map(late_opening, [(out, d) for d in range(312, 316)])
             rows = [job.result() for job in jobs]
             exploration = Counter()
@@ -117,6 +117,7 @@ class Training:
                     item["changed"] = moves != bytes(map(int, before["actions"]))
                 exploration.update(item["exploration"])
             summary = report(rows, delays)
+            summary["leaf"] = "value" if use_value else "progress"
             summary["exploration"] = dict(exploration)
             summary["changed_wins"] = sum(r["unaided"] and r.get("changed", False) for r in rows)
             summary["gained"] = sum(r["clear"] and not r["unaided"] for r in rows)
@@ -138,6 +139,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=cores())
+    parser.add_argument("--leaf", choices=("progress", "value"), default="progress")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     run = Run(args.out, args.workers)
@@ -145,7 +147,7 @@ def main() -> None:
         generate(run)
         trainer = Training(run, "cuda" if torch.cuda.is_available() else "cpu")
         trainer.pretrain()
-        trainer.selfplay()
+        trainer.selfplay(use_value=args.leaf == "value")
         evaluate(run, args.out / "policy.pt", args.out / "evaluation")
     finally:
         run.close()

@@ -133,6 +133,13 @@ class Policy(nn.Module):
         return self.head(self.backbone(state, past))
 
     @torch.inference_mode()
+    def value(self, ram: np.ndarray, actions: bytes) -> float:
+        past = np.array([previous(actions)], dtype=np.uint8)
+        state = torch.from_numpy(observe(ram[None], past))
+        features = self.backbone(state, torch.from_numpy(ONE_HOT[past]))
+        return self.head.value_stream(features).item()
+
+    @torch.inference_mode()
     def choose(self, ram: np.ndarray, past: np.ndarray) -> np.ndarray:
         state = torch.from_numpy(observe(ram, past))
         keys = torch.from_numpy(ONE_HOT[past])

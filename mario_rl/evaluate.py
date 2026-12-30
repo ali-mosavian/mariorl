@@ -58,8 +58,19 @@ class Video:
 
 
 @torch.inference_mode()
-def play(policy: Policy, envs: list[Game], level: Level, delays: tuple[int, ...], render: bool) -> list[dict]:
+def play(
+    policy: Policy,
+    envs: list[Game],
+    level: Level,
+    delays: tuple[int, ...],
+    render: bool,
+    *,
+    mistakes: tuple[tuple[int, int], ...] = (),
+) -> list[dict]:
     count = len(envs)
+    if mistakes and len(mistakes) != count:
+        raise ValueError("Expected one forced input per start")
+    intended: list[int | None] = [None] * count
     active = [i for i, (env, d) in enumerate(zip(envs, delays, strict=True)) if idle(env, d, render)]
     steps = [env.step_raw_render if render else env.step_raw for env in envs]
     starts = [position(env) for env in envs]
@@ -69,6 +80,12 @@ def play(policy: Policy, envs: list[Game], level: Level, delays: tuple[int, ...]
     ram = [env.ram_buffer() for env in envs]
     while active:
         actions = policy.choose(np.stack([ram[i] for i in active]), past[active])
+        if mistakes:
+            for j, i in enumerate(active):
+                decision, button = mistakes[i]
+                if len(traces[i]) == decision:
+                    intended[i] = int(actions[j])
+                    actions[j] = button
         past[active] = actions
         continuing = []
         for i, a in zip(active, actions, strict=True):
@@ -107,6 +124,9 @@ def play(policy: Policy, envs: list[Game], level: Level, delays: tuple[int, ...]
                 controls_sha256=hashlib.sha256(bytes(BUTTONS[a] for a in actions)).hexdigest(),
             )
         )
+        if mistakes:
+            decision, button = mistakes[i]
+            rows[-1].update(decision=decision, button=button, intended=intended[i])
     return rows
 
 

@@ -27,7 +27,7 @@ from .trajectories import Trace
 from .trajectories import moving
 
 
-def play(out: Path, level: Level, delay: int) -> dict:
+def play(out: Path, level: Level, delay: int, use_value: bool = False) -> dict:
     tag = f"{name(level)}-{delay:03d}"
     policy = model(out / "pretrained.pt")
     seed = 314 + LEVELS.index(level) + 32 * delay
@@ -39,7 +39,7 @@ def play(out: Path, level: Level, delay: int) -> dict:
     anchor = initial = Snapshot.take(live, b"", level)
     turn = stalled = changes = 0
     while not anchor.done and len(anchor.actions) < CAP:
-        result = plan_chunk(sim, trace, anchor, seed, turn, policy, stalled)
+        result = plan_chunk(sim, trace, anchor, seed, turn, policy, stalled, use_value=use_value)
         turn += 1
         if result is None:
             break

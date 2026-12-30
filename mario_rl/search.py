@@ -15,6 +15,7 @@ from .game import Level
 from .game import position
 from .game import start
 from .policy import Policy
+from .rewards import continuation
 from .trajectories import Snapshot
 from .trajectories import Trace
 from .trajectories import moving
@@ -60,6 +61,7 @@ class Node:
     total: float = 0
     peak: float = -math.inf
     stale: int = 0
+    evaluation: float | None = None
 
     @property
     def mean(self) -> float:
@@ -110,8 +112,18 @@ def reward(anchor: Snapshot, end: Snapshot) -> float:
 
 
 def plan_chunk(
-    env: Game, trace: Trace, anchor: Snapshot, seed: int, turn: int, policy: Policy | None = None, stalled: int = 0
+    env: Game,
+    trace: Trace,
+    anchor: Snapshot,
+    seed: int,
+    turn: int,
+    policy: Policy | None = None,
+    stalled: int = 0,
+    *,
+    use_value: bool = False,
 ) -> Snapshot | None:
+    if use_value and policy is None:
+        raise ValueError("Value search requires a policy")
     root = Node(anchor, trace.root(anchor))
     rng = np.random.RandomState((seed * 65537 + turn) & 0xFFFFFFFF)
     probs = np.full(WIDTH, 1 / WIDTH)
@@ -153,7 +165,16 @@ def plan_chunk(
             end = follow(end, path)
             if policy is not None:
                 trace.exploration["rollout_random" if slot else "rollout_policy"] += 1
-        score = reward(anchor, end.snap)
+        if use_value and not end.snap.done:
+            if end.evaluation is None:
+                leaf = end.snap
+                estimate = policy.value(leaf.ram, leaf.actions)
+                end.evaluation = continuation(estimate, leaf.x, len(leaf.actions) - len(anchor.actions))
+                trace.exploration["value_evaluations"] += 1
+            score = end.evaluation
+            trace.exploration["value_backups"] += 1
+        else:
+            score = reward(anchor, end.snap)
         trace.finish(end.edge, anchor, end.snap, score)
         if policy is not None:
             trace.exploration["mixed_paths" if any(path) else "pure_policy_paths"] += 1

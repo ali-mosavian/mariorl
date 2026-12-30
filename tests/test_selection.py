@@ -43,6 +43,7 @@ def test_a_jump_on_the_last_step_of_the_preview_did_not_cancel_the_opening_wait(
 
 
 @pytest.mark.skipif(not os.environ.get("MARIO_RUN"), reason="requires a freshly trained policy")
+@pytest.mark.parametrize("use_value", [False, True])
 @pytest.mark.parametrize(
     ("level", "delay", "turn", "stalled"),
     [
@@ -54,7 +55,7 @@ def test_a_jump_on_the_last_step_of_the_preview_did_not_cancel_the_opening_wait(
     ],
 )
 def test_search_replaced_a_safe_pipe_or_backstep_with_a_losing_sprint(
-    tmp_path: Path, level: tuple[int, int], delay: int, turn: int, stalled: int
+    tmp_path: Path, level: tuple[int, int], delay: int, turn: int, stalled: int, use_value: bool
 ) -> None:
     net = Policy.load(Path(os.environ["MARIO_RUN"]) / "pretrained.pt")
     env = start(level)
@@ -66,7 +67,9 @@ def test_search_replaced_a_safe_pipe_or_backstep_with_a_losing_sprint(
         controls += bytes([a])
     anchor = Snapshot.take(env, controls, level)
     trace = Trace(tmp_path / "pipe.npz", level, delay)
-    chosen = plan_chunk(env, trace, anchor, 314 + LEVELS.index(level) + 32 * delay, turn, net, stalled)
+    chosen = plan_chunk(
+        env, trace, anchor, 314 + LEVELS.index(level) + 32 * delay, turn, net, stalled, use_value=use_value
+    )
     env.load_state(anchor.state)
     while len(controls) < (turn + 1) * CHUNK:
         a = net.action(env.ram_buffer(), controls)
