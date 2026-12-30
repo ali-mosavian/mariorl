@@ -1,113 +1,11 @@
-# Python
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-
-# Virtual environments
 .venv/
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-.pyenv/
-
-# IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-.cursor/
-
-# Jupyter
-.ipynb_checkpoints/
-*.ipynb
-
-# Testing
 .pytest_cache/
-.coverage
-.coverage.*
-htmlcov/
-.tox/
-.nox/
-coverage.xml
-*.cover
-.hypothesis/
-
-# Type checking
-.mypy_cache/
-.dmypy.json
-dmypy.json
-.pyre/
-.pytype/
-
-# Training artifacts
+.ruff_cache/
+build/
 checkpoints/
-agents/
+*.nes
+*.so
 *.pt
-*.pth
-*.chkpt
-*.pkl
-*.pkl.lz4
-*.csv
-*.log
-
-# Media
-*.jpg
-*.jpeg
-*.png
-*.gif
-*.mp4
-*.avi
-
-# Temporary files
-log
-*.tmp
-*.bak
-
-# uv
-uv.lock
-
-# Build artifacts
-*.whl
-
-# Documentation build
-docs/_build/
-docs/_static/
-docs/_templates/
-
-# OS
-Thumbs.db
-.DS_Store
-
-# Vendor/development copies
-vendor/*
-!vendor/fceumm-env/
-!vendor/libretro-fceumm/
 *.o
-
-# Benchmark scripts (experimental)
-benchmark*.py
-scripts/benchmark_*.py
-
+.DS_Store

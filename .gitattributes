@@ -1,2 +1,0 @@
-# Unified diffs preserve original whitespace in context and removed lines.
-patches/*.patch -whitespace
