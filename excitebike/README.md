@@ -18,6 +18,7 @@ make bike-recovery BIKE_ARGS=--compare
 make bike-verify BIKE_MODEL=build/excitebike/recovery
 make bike-confirm BIKE_MODEL=build/excitebike/recovery
 make bike-confirm BIKE_MODEL=build/excitebike/recovery/control
+make bike-selfplay
 ```
 
 Training starts in a new `BIKE_RUN` directory, defaulting to `build/excitebike`. Set `WORKERS` to change the CPU count. The commands above use a joint rival encoder to collect recovery examples and a separate prediction per rival in the final player. Omit `--joint-rivals` to use per-rival predictions in both stages. `--compare` adds a matched imitation-only control. To reuse a completed collection, set a new `BIKE_RUN` and pass `BIKE_ARGS="--source build/excitebike --compare"`.
@@ -48,9 +49,27 @@ The first nine simulations from each root try each steering choice once, then us
 
 The recovery run trains a new network from the same seed on the combined data. It writes the actor hash, student races, checkpoint and plots under `BIKE_RUN/recovery`. Select that checkpoint with `BIKE_MODEL` for verification and evaluation.
 
+## Continued self-play
+
+`make bike-selfplay` runs ten rounds of ten million live race frames. Training needs the recovery run's `policy.pt` and `prediction.pt`. If an older run saved only the policy, rerun recovery in a fresh directory using the same teacher data and seed. The greedy player still needs only `policy.pt`.
+
+Every 16 frames MCTS tries all nine steering inputs with matched neutral continuations. Seven more simulations use the policy prior, exploration noise and alternative follow-up moves. Each simulation restores FCEUmm snapshots, looks ahead up to 48 frames and uses the learned value for live leaves. A finish uses the NES results screen. The value head trains against observed outcomes and progress.
+
+The rider sometimes tries a close alternative or takes a four-frame tilt. Both are excluded from imitation. All visits still train value, outcomes and crash risk. Only first-place races supply imitation targets. The policy and value head continue from the previous round. Each update also rehearses original teacher moves.
+
+An extra input identifies the current track from RAM. It distinguishes identical openings that need different lane changes. Its embedding starts at zero so the first collection uses the original scores.
+
+A first earns 1. A clean first earns 1.25. A crash, overheat or an abrupt speed drop of at least 0.25 pixels per frame costs the clean bonus. The check runs every NES frame. Normal jump drag and throttle changes stay below the threshold in the standard demonstrations.
+
+Only live race frames count toward the budget. Search, menus, result screens, rendered replay and evaluation only affect the emulator totals. Each of 32 streams stops at its exact quota. A partial race keeps its branch evidence and contributes no placing. The schedule covers all ten courses with extra starts on B3–B5.
+
+From round two, 30 starts per round use zero delay with no random override or forced tilt. A route can replace a rehearsal example only if the entire pair or uninterrupted campaign took first. Prefer more clean wins, then fewer crashes or overheats, then fewer abrupt speed drops. Reject conflicting labels at identical observations.
+
+`selfplay-100M/selfplay.png` plots search-assisted rewards. `rewards.png` tracks greedy validation on 200 starts. `round-*/by-track.csv` records repeated firsts. The separate 400-case confirmation runs after selection on the initial, selected and last policies. Rerunning the same command resumes completed episodes and rounds.
+
 ## Evaluation
 
-`policy.pt` reads current RAM, predicts throttle and lowers the scores of risky steering choices. The value and outcome heads are training-only. The greedy player uses no emulator snapshots, future frames, saved route or fallback policy.
+`policy.pt` reads current RAM, predicts throttle and lowers the scores of risky steering choices. The value head also guides search during training. The greedy player uses no emulator snapshots, future frames, saved route or fallback policy.
 
 `evaluation/results.json` counts firsts per course, final races reached and starts won in both races. Each suite treats an unreached final as a missed win. The tilt suites replace four frames once in the specified race. `campaigns.json` records uninterrupted ranks. The player gets no retries.
 

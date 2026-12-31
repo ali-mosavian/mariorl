@@ -13,7 +13,7 @@ export MKL_NUM_THREADS := 1
 export OPENBLAS_NUM_THREADS := 1
 export MPLBACKEND := Agg
 
-.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-confirm bike-verify
+.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-confirm bike-verify bike-selfplay
 
 setup:
 	uv sync --frozen
@@ -48,6 +48,10 @@ bike-recovery: native
 	$(PYTHON) -m excitebike.train --out "$(BIKE_RUN)/recovery" --workers $(WORKERS) \
 		--source "$(BIKE_RUN)" --actor "$(BIKE_RUN)/policy.pt" $(BIKE_ARGS)
 
+bike-selfplay: native
+	$(PYTHON) -m excitebike.loop --source "$(BIKE_RUN)" --actor "$(BIKE_RUN)/recovery" \
+		--out "$(BIKE_RUN)/selfplay-100M" --workers $(WORKERS) $(BIKE_ARGS)
+
 bike-evaluate: native
 	$(PYTHON) -m excitebike.evaluate "$(BIKE_MODEL)/policy.pt" --out "$(BIKE_MODEL)/repeat" --workers $(WORKERS)
 
@@ -57,4 +61,5 @@ bike-confirm: native
 bike-verify: native
 	EXCITEBIKE_DATA="$(abspath $(BIKE_RUN))" EXCITEBIKE_POLICY="$(abspath $(BIKE_MODEL))/policy.pt" \
 		EXCITEBIKE_SELFPLAY="$(wildcard $(abspath $(BIKE_MODEL))/selfplay)" \
-		$(PYTHON) -m pytest -q tests/test_bike.py
+		EXCITEBIKE_ACTOR="$(if $(wildcard $(BIKE_MODEL)/prediction.pt),$(abspath $(BIKE_MODEL)))" \
+		$(PYTHON) -m pytest -q tests/test_bike.py tests/test_bike_loop.py

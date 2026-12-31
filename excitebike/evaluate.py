@@ -15,6 +15,7 @@ from mario_rl.runtime import write_json
 from .game import COURSES
 from .game import Race
 from .game import buttons
+from .game import finish_reward
 from .game import next_race
 from .game import rom_path
 from .game import start
@@ -68,6 +69,9 @@ def play(
                 mistake=mistake,
                 changed=changed,
                 inputs=inputs.hexdigest(),
+                slowdowns=race.slowdowns,
+                clean_first=race.clean and result.won,
+                reward=finish_reward(result.rank, race.clean),
                 **asdict(result),
             )
         )
@@ -90,6 +94,9 @@ def summary(rows: list[dict]) -> dict:
         pairs=sum(r["rank"] == 1 and (r["mode"], r["track"], r["delay"], r["mistake"]) in wins for r in starts),
         crashes=sum(r["crashes"] for r in rows),
         overheats=sum(r["overheats"] for r in rows),
+        slowdowns=sum(r["slowdowns"] for r in rows),
+        clean_firsts=sum(r["clean_first"] for r in rows),
+        reward=sum(r["reward"] for r in rows),
     )
 
 

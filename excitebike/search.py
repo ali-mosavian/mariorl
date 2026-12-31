@@ -14,7 +14,9 @@ from .game import PERIOD
 from .game import STEERING
 from .game import Action
 from .game import Game
+from .game import Pace
 from .game import buttons
+from .game import velocity
 
 HORIZON = 5
 SIMULATIONS = 16
@@ -52,7 +54,7 @@ class Branch:
 
 
 def speed(r: np.ndarray) -> float:
-    return int(r[0x94]) + int(r[0x90]) / 256
+    return velocity(r) / 256
 
 
 def throttle(r: np.ndarray) -> int:
@@ -60,12 +62,14 @@ def throttle(r: np.ndarray) -> int:
     return 2 if not r[0xB0] and heat < 30 and (heat < 25 or speed(r) < 3) else 1
 
 
-def advance(env: Game, r: np.ndarray, action: Action, remaining: int) -> tuple[float, End]:
+def advance(env: Game, r: np.ndarray, action: Action, remaining: int, pace: Pace | None = None) -> tuple[float, End]:
     scroll = int(r[0x12])
     direction, duration = STEERING[action[1]]
     penalty = 6 + duration * 0.1 if direction else 0
     for i, pad in enumerate(buttons(action), 1):
         env.step_raw(pad)
+        if pace is not None:
+            pace.observe(r)
         if r[0x52]:
             # Value time saved through the rest of the common horizon.
             return ((int(r[0x12]) - scroll) & 255) + (remaining * PERIOD - i) * 3.25 - penalty, End.FINISH

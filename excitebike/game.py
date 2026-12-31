@@ -15,6 +15,9 @@ SHA256 = "372654d4c62d214d92200288611ff176ae1727949c6f012e2fc95bf2452a33d7"
 COURSES = tuple((mode, track) for mode in ("A", "B") for track in range(1, 6))
 PERIOD = 16
 LIMIT = 12_000
+CLEAN_BONUS = 0.25
+# Speed is 8.8 fixed point. Air drag tops out at 60 ticks, mud took at least 103 in the standard races.
+SLOWDOWN = 64
 # Tilt duration changes the landing angle. A lane change can take a full decision.
 STEERING = ((0, 0), (64, 4), (64, 8), (64, 16), (128, 4), (128, 8), (128, 16), (16, 16), (32, 16))
 type Action = tuple[int, int]
@@ -95,6 +98,30 @@ def buttons(action: Action, mistake: bool = False) -> bytes:
     return inputs
 
 
+def finish_reward(rank: int | None, clean: bool) -> float:
+    return 1.0 + CLEAN_BONUS * clean if rank == 1 else 0.0
+
+
+def velocity(r: np.ndarray) -> int:
+    return 256 * int(r[0x94]) + int(r[0x90])
+
+
+@dataclass(slots=True)
+class Pace:
+    previous: int
+    clean: bool = True
+    drops: int = 0
+
+    def observe(self, ram: np.ndarray) -> None:
+        current = velocity(ram)
+        if not ram[0x52] and self.previous - current >= SLOWDOWN:
+            self.drops += 1
+            self.clean = False
+        if ram[0x98] or ram[0x9C] or ram[0x3E0]:
+            self.clean = False
+        self.previous = current
+
+
 class Race:
     def __init__(self, env: Game, render: bool = False) -> None:
         self.env = env
@@ -104,6 +131,15 @@ class Race:
         self.state = int(self.ram[0x41])
         self.race = "final" if self.ram[0x46] else "challenge"
         self.crashes = self.overheats = self.frames = 0
+        self.pace = Pace(velocity(self.ram))
+
+    @property
+    def clean(self) -> bool:
+        return self.pace.clean
+
+    @property
+    def slowdowns(self) -> int:
+        return self.pace.drops
 
     @property
     def done(self) -> bool:
@@ -116,6 +152,7 @@ class Race:
                 break
             crash, hot = r[0x98], r[0x3E0]
             self.step(pad)
+            self.pace.observe(r)
             self.frames += 1
             if not crash and r[0x98]:
                 self.crashes += 1

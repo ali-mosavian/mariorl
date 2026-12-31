@@ -146,6 +146,8 @@ def fit(
             steps += 1
     path = out / "policy.pt"
     torch.save(net.state_dict(), path)
+    if passes:
+        torch.save(head.state_dict(), out / "prediction.pt")
     yield (
         path,
         dict(

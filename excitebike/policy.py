@@ -56,7 +56,7 @@ def traffic(r: np.ndarray) -> np.ndarray:
     return np.take_along_axis(f, order[:, :, None], axis=1).reshape(len(r), -1)
 
 
-def observe(ram: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
+def observe(ram: np.ndarray, *, course: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
     r = ram.reshape(-1, 2048)
 
     def h(k: int) -> np.ndarray:
@@ -119,7 +119,10 @@ def observe(ram: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
     road = r[np.arange(len(r))[:, None, None], 0x400 + 64 * lane[:, :, None] + column[:, None, :]]
     # Three shades of flat dirt share the same physics.
     road[(road >= 0x3B) & (road <= 0x3D)] = 0x3B
-    return torch.from_numpy(x.clip(-3, 3)), torch.from_numpy(road.astype(np.int64))
+    x = x.clip(-3, 3)
+    if course:
+        x = np.column_stack((x, r[:, 0x43]))
+    return torch.from_numpy(x), torch.from_numpy(road.astype(np.int64))
 
 
 class Policy(nn.Module):
@@ -154,12 +157,21 @@ class Policy(nn.Module):
             else None
         )
         self.register_buffer("penalty", torch.tensor(3.0))
+        self.course: nn.Embedding | None = None
+
+    def enable_course(self) -> None:
+        # Distinct tracks can have the same visible approach. Zero initialization preserves the starting policy.
+        if self.course is None:
+            self.course = nn.Embedding.from_pretrained(self.penalty.new_zeros(5, 128), freeze=False)
+
+    def inputs(self, ram: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
+        return observe(ram, course=self.course is not None)
 
     def hazard(self, x: torch.Tensor) -> torch.Tensor:
         if self.contact is None:
             return self.risk(x).view(-1, len(STEERING), self.windows)
         rider = x[:, :RIDER]
-        bikes = x[:, RIDER:].reshape(-1, 3, RIVAL)
+        bikes = x[:, RIDER : RIDER + 3 * RIVAL].reshape(-1, 3, RIVAL)
         pair = torch.cat((rider[:, None, :].expand(-1, 3, -1), bikes), dim=-1)
         # The negative log survival probabilities add. Inactive riders contribute exactly zero.
         contact = nn.functional.softplus(self.contact(pair))
@@ -168,7 +180,10 @@ class Policy(nn.Module):
         return risk.reshape(-1, len(STEERING), self.windows)
 
     def features(self, x: torch.Tensor, road: torch.Tensor) -> torch.Tensor:
-        features = torch.cat((self.ride(x[:, : self.width]), self.road(self.tiles(road))), dim=-1)
+        rider = self.ride(x[:, : self.width])
+        if self.course is not None:
+            rider = rider + self.course(x[:, RIDER + 3 * RIVAL].long())
+        features = torch.cat((rider, self.road(self.tiles(road))), dim=-1)
         return self.trunk(features)
 
     def forward(self, x: torch.Tensor, road: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -182,7 +197,7 @@ class Policy(nn.Module):
 
     @torch.inference_mode()
     def act(self, ram: np.ndarray) -> Action:
-        throttle, steer = self(*observe(ram))
+        throttle, steer = self(*self.inputs(ram))
         return int(throttle.argmax()) + 1, int(steer.argmax())
 
 
@@ -191,5 +206,7 @@ def load(path: Path) -> Policy:
     net = Policy(contact="contact.0.weight" in state)
     # The first risk-trained checkpoint had a fixed coefficient.
     state.setdefault("penalty", net.penalty)
+    if "course.weight" in state:
+        net.enable_course()
     net.load_state_dict(state)
     return net.eval()

@@ -9,10 +9,10 @@ import numpy as np
 import torch
 
 from .branches import Outcome
+from .game import CLEAN_BONUS
 from .game import PERIOD
 from .game import STEERING
 from .policy import observe
-from .search import HORIZON
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +27,7 @@ class Samples:
     weights: torch.Tensor
     alternatives: torch.Tensor
     counts: dict
+    expert_weights: torch.Tensor
 
 
 def labels(
@@ -39,9 +40,13 @@ def labels(
     obs = indices[row, sim, step] + offset
     action = trace["inputs"][row, sim, step]
     end = outcomes[row, sim]
-    remaining = HORIZON - step
+    remaining = indices.shape[-1] - step
     targets = values[row, sim, step] / ((remaining * PERIOD + 23) * 3.25)
     targets = np.where(end == Outcome.CUTOFF, targets, np.where(end == Outcome.FIRST, 1.0, -1.0))
+    if "clean_first" in trace.dtype.names:
+        if np.any(trace["clean_first"] & (outcomes != Outcome.FIRST)):
+            raise ValueError("A nonwinner received a clean first bonus")
+        targets += CLEAN_BONUS * trace["clean_first"][row, sim]
     branches = np.column_stack((obs, action, remaining, lengths[row, sim] - step, end)).astype(np.int32)
     return branches, targets.astype(np.float32), 1 / lengths[row, sim]
 
@@ -57,9 +62,16 @@ def unsafe_actions(roots: np.ndarray, trace: np.ndarray, outcomes: np.ndarray) -
     return np.column_stack((roots, bad))[useful]
 
 
-def samples(paths: list[Path], device: str, *, recovery: bool = False) -> Samples:
+def race_context(states: np.ndarray) -> torch.Tensor:
+    # Clock and lap progress are for the value and outcome predictions only.
+    scale = np.array([4, 1, 2, 1, 2, 60], np.float32)
+    return torch.from_numpy(states[:, [0x43, 0x46, 0x57, 0x3BC, 0x68, 0x69]].astype(np.float32) / scale)
+
+
+def samples(paths: list[Path], device: str, *, recovery: bool = False, course: bool = False) -> Samples:
     features = []
     experts = []
+    weights_by_race = []
     standard = []
     aux = []
     alternatives = []
@@ -78,20 +90,18 @@ def samples(paths: list[Path], device: str, *, recovery: bool = False) -> Sample
                 raise ValueError("The training observations do not match the replay")
             if not student and int(demo["rank"]) == 1:
                 eligible = ~demo.get("forced", np.zeros(len(roots), bool))
+                eligible &= ~demo.get("explored", np.zeros(len(roots), bool))
                 experts.append(np.column_stack((roots + offset, demo["actions"]))[eligible])
-                if path.stem.split("-")[1] == "0":
+                weights_by_race.append(np.full(len(experts[-1]), float(demo.get("reward", 1.0)), dtype=np.float32))
+                if "explored" not in demo and path.stem.split("-")[1] == "0":
                     standard.append(experts[-1])
             counts += np.bincount(outcomes.ravel(), minlength=len(Outcome))
             trace = demo["trace"]
             if recovery:
                 alternatives.append(unsafe_actions(roots + offset, trace, outcomes))
             aux.append(labels(indices, trace, outcomes, b["values"], offset))
-        x, tiles = observe(states)
-        # Clock and course help estimate final placing. They are never policy inputs.
-        context = states[:, [0x43, 0x46, 0x57, 0x3BC, 0x68, 0x69]].astype(np.float32) / np.array(
-            [4, 1, 2, 1, 2, 60], np.float32
-        )
-        features.append((x, tiles.byte(), torch.from_numpy(context)))
+        x, tiles = observe(states, course=course)
+        features.append((x, tiles.byte(), race_context(states)))
         offset += len(states)
     if not experts:
         raise ValueError("No first-place demonstrations")
@@ -123,4 +133,5 @@ def samples(paths: list[Path], device: str, *, recovery: bool = False) -> Sample
         torch.as_tensor(weights, device=device, dtype=torch.float32),
         torch.as_tensor(comparisons, device=device, dtype=torch.long),
         stats,
+        torch.as_tensor(np.concatenate(weights_by_race), device=device),
     )
