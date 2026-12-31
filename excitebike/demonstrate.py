@@ -11,6 +11,7 @@ import numpy as np
 from .branches import replay as label_branches
 from .game import LIMIT
 from .game import PERIOD
+from .game import Action
 from .game import Game
 from .game import Race
 from .game import Result
@@ -23,6 +24,15 @@ from .search import SIMULATIONS
 from .search import search
 
 TRACE = np.dtype([("inputs", "u1", (HORIZON, 2)), ("end", "u1"), ("depth", "u1"), ("score", "<f4")])
+
+
+def plan(simulation: Game, snapshot: np.ndarray, rng: random.Random, records: np.ndarray) -> Action:
+    simulation.load_state(snapshot)
+    move, branches = search(simulation, rng, len(records))
+    for record, branch in zip(records, branches, strict=True):
+        record["inputs"][: len(branch.path)] = branch.path
+        record["end"], record["depth"], record["score"] = branch.end, branch.depth, branch.score
+    return move
 
 
 def demonstrate(env: Game, rng: random.Random, out: Path, simulations: int, perturb: bool = False) -> Result:
@@ -39,12 +49,8 @@ def demonstrate(env: Game, rng: random.Random, out: Path, simulations: int, pert
     n = 0
     while not race.done:
         observations[n] = race.ram
-        simulation.load_state(env.save_state())
-        move, branches = search(simulation, rng, simulations)
+        move = plan(simulation, env.save_state(), rng, trace[n])
         actions[n] = move
-        for record, branch in zip(trace[n], branches, strict=True):
-            record["inputs"][: len(branch.path)] = branch.path
-            record["end"], record["depth"], record["score"] = branch.end, branch.depth, branch.score
         race.play(buttons(move, forced[n]))
         n += 1
     result = race.result()

@@ -10,6 +10,7 @@ import torch
 
 from .branches import Outcome
 from .game import PERIOD
+from .game import STEERING
 from .policy import observe
 from .search import HORIZON
 
@@ -24,6 +25,7 @@ class Samples:
     branches: torch.Tensor
     values: torch.Tensor
     weights: torch.Tensor
+    alternatives: torch.Tensor
     counts: dict
 
 
@@ -44,26 +46,46 @@ def labels(
     return branches, targets.astype(np.float32), 1 / lengths[row, sim]
 
 
-def samples(paths: list[Path], device: str) -> Samples:
+def unsafe_actions(roots: np.ndarray, trace: np.ndarray, outcomes: np.ndarray) -> np.ndarray:
+    # Each opening gets one rollout with neutral steering thereafter, before UCT revisits an action.
+    n = len(STEERING)
+    trials = trace["inputs"][:, :n]
+    if trials.shape[1] != n or not (trials[:, :, 0, 1] == np.arange(n)).all() or trials[:, :, 1:, 1].any():
+        raise ValueError("Unmatched steering alternatives")
+    bad = (outcomes[:, :n] == Outcome.CRASH) & ((trials[:, :, :, 0] != 0).sum(axis=2) <= 2)
+    useful = bad.any(1) & ~bad.all(1)
+    return np.column_stack((roots, bad))[useful]
+
+
+def samples(paths: list[Path], device: str, *, recovery: bool = False) -> Samples:
     features = []
     experts = []
     standard = []
     aux = []
+    alternatives = []
+    student_runs = student_firsts = 0
     counts = np.zeros(len(Outcome), np.int64)
     offset = 0
     for path in sorted(paths, key=lambda p: p.name):
         with np.load(path) as demo, np.load(path.parents[1] / "branches" / path.name) as b:
             states, indices, outcomes = b["states"], b["indices"], b["outcomes"]
             roots = indices[:, 0, 0]
-            if not np.array_equal(states[roots], demo["ram"]):
+            student = "selected" in demo
+            observations = demo["ram"][demo["selected"]] if student else demo["ram"]
+            student_runs += int(student)
+            student_firsts += int(student and int(demo["rank"]) == 1)
+            if not np.array_equal(states[roots], observations):
                 raise ValueError("The training observations do not match the replay")
-            if int(demo["rank"]) == 1:
+            if not student and int(demo["rank"]) == 1:
                 eligible = ~demo.get("forced", np.zeros(len(roots), bool))
                 experts.append(np.column_stack((roots + offset, demo["actions"]))[eligible])
                 if path.stem.split("-")[1] == "0":
                     standard.append(experts[-1])
             counts += np.bincount(outcomes.ravel(), minlength=len(Outcome))
-            aux.append(labels(indices, demo["trace"], outcomes, b["values"], offset))
+            trace = demo["trace"]
+            if recovery:
+                alternatives.append(unsafe_actions(roots + offset, trace, outcomes))
+            aux.append(labels(indices, trace, outcomes, b["values"], offset))
         x, tiles = observe(states)
         # Clock and course help estimate final placing. They are never policy inputs.
         context = states[:, [0x43, 0x46, 0x57, 0x3BC, 0x68, 0x69]].astype(np.float32) / np.array(
@@ -77,12 +99,17 @@ def samples(paths: list[Path], device: str) -> Samples:
     branches, values, weights = (np.concatenate(a) for a in zip(*aux, strict=True))
     # Equal weight per outcome, then per simulation. A short crash has fewer inputs than a live rollout.
     weights *= len(weights) / (np.count_nonzero(counts) * counts[branches[:, -1]])
+    comparisons = np.concatenate(alternatives) if alternatives else np.empty((0, len(STEERING) + 1))
     stats = dict(
+        student_runs=student_runs,
+        student_firsts=student_firsts,
+        comparisons=len(comparisons),
         outcomes={o.name: int(counts[o]) for o in Outcome},
         simulations=int(counts.sum()),
         decisions=len(branches),
         states=len(x),
-        firsts=len(experts),
+        firsts=len(experts) + student_firsts,
+        imitation_races=len(experts),
         races=len(paths),
     )
     return Samples(
@@ -94,5 +121,6 @@ def samples(paths: list[Path], device: str) -> Samples:
         torch.from_numpy(branches).to(device),
         torch.from_numpy(values).to(device),
         torch.as_tensor(weights, device=device, dtype=torch.float32),
+        torch.as_tensor(comparisons, device=device, dtype=torch.long),
         stats,
     )

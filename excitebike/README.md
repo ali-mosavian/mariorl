@@ -14,6 +14,8 @@ export CUBLAS_WORKSPACE_CONFIG=:4096:8 PYTHONHASHSEED=0
 make bike BIKE_ARGS=--compare
 make bike-verify
 make bike-evaluate
+make bike-recovery BIKE_ARGS=--compare
+make bike-verify BIKE_MODEL=build/excitebike/recovery
 ```
 
 Training starts in a new `BIKE_RUN` directory, defaulting to `build/excitebike`. Set `WORKERS` to change the CPU count. Omit `BIKE_ARGS=--compare` to skip the matched imitation-only control. To reuse a completed collection, set a new `BIKE_RUN` and pass `BIKE_ARGS="--source build/excitebike --compare"`.
@@ -33,6 +35,16 @@ Imitation labels come from first-place races. Forced inputs are excluded. All si
 Each observed outcome has equal total weight in the value and outcome losses. Within an outcome each simulation has equal weight, divided among its decisions. A live cutoff teaches progress. A finish teaches the game's rank. The risk head predicts crashes within 16, 32 and 48 frames for each steering choice. It combines the rider's own risk with a shared estimate for each visible rival. Rivals can change order without changing their combined risk.
 
 The network trains for 160 epochs, with four complete passes over simulated decisions. It finishes with 128 updates on verified firsts from standard starts and uninterrupted play. The comparison uses the same first-place labels and update count with branch losses and the risk penalty disabled.
+
+## Recovery
+
+`make bike-recovery` freezes the first policy. It drives 392 practice races on A4, A5 and all five B tracks. Each race includes three four-frame steering mistakes. The final starts after a verified qualifying Challenge so the student also gets to practice finals it would have missed.
+
+MCTS searches every twentieth decision with a random starting offset, plus up to four positions before each crash. All rollouts from those positions enter training. The student supplies no moves to copy, even when it finishes first.
+
+The first nine simulations from each root try each steering choice once, then use neutral steering. Where at least one choice survives 32 frames and another crashes, the policy learns to put less probability on the unsafe choices. This includes examples from races that finished below first.
+
+The recovery run trains a new network from the same seed on the combined data. It writes the actor hash, student races, checkpoint and plots under `BIKE_RUN/recovery`. Select that checkpoint with `BIKE_MODEL` for verification and evaluation.
 
 ## Evaluation
 

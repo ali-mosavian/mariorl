@@ -39,7 +39,10 @@ def resolve(env: Game, end: End) -> tuple[Outcome, int]:
 def replay(env: Game, demo: Path, dest: Path) -> dict:
     with np.load(demo) as file:
         recorded, actions, trace, rank = file["ram"], file["actions"], file["trace"], int(file["rank"])
+        selected = file.get("selected", np.ones(len(actions), bool))
         forced = file.get("forced", np.zeros(len(actions), bool))
+    if len(selected) != len(actions) or int(selected.sum()) != len(trace):
+        raise ValueError(f"Missing search roots in {demo}")
     race = Race(env)
     # Reading an alternate results screen can change the next race's RNG after a rewind.
     # Only the disposable instance ever runs the counterfactual inputs.
@@ -51,9 +54,14 @@ def replay(env: Game, demo: Path, dest: Path) -> dict:
     outcomes = np.empty(trace.shape, np.uint8)
     ranks = np.zeros(trace.shape, np.uint8)
     count = 0
-    for i, move in enumerate(actions.tolist()):
-        if not np.array_equal(recorded[i], race.ram):
-            raise RuntimeError(f"Different root {demo} / {i}")
+    i = -1
+    for step, move in enumerate(actions.tolist()):
+        if not np.array_equal(recorded[step], race.ram):
+            raise RuntimeError(f"Different root {demo} / {step}")
+        if not selected[step]:
+            race.play(buttons(tuple(move), forced[step]))
+            continue
+        i += 1
         root = env.save_state()
         paths = {}
         ids = {}
@@ -90,7 +98,7 @@ def replay(env: Game, demo: Path, dest: Path) -> dict:
                 raise RuntimeError(f"Different rollout {demo} / {i} / {j}")
             outcomes[i, j], ranks[i, j] = resolve(simulation, end)
             values[i, j] = score - values[i, j]
-        race.play(buttons(tuple(move), forced[i]))
+        race.play(buttons(tuple(move), forced[step]))
     if (race.result().rank or 0) != rank:
         raise RuntimeError("Different replay rank")
     if not np.array_equal(indices >= 0, trace["inputs"][:, :, :, 0] != 0):

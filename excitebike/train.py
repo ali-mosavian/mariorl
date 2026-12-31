@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from concurrent.futures import as_completed
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from .game import COURSES
 from .game import rom_path
 from .learn import fit
 from .plots import plot
+from .selfplay import investigate
 from .targets import Samples
 from .targets import samples
 
@@ -75,7 +77,26 @@ def train(run: Run, data: Samples, out: Path, passes: int) -> None:
         raise RuntimeError("Incomplete simulation coverage")
 
 
-def run_experiment(run: Run, sources: list[Path], compare: bool) -> None:
+def selfplay(run: Run, policy: Path, paths: list[Path]) -> list[Path]:
+    starts = {p.name: p for p in paths if p.stem.endswith("-challenge")}
+    folder = run.out / "selfplay"
+    write_json(folder / "actor.json", dict(sha256=hashlib.sha256(policy.read_bytes()).hexdigest()))
+    for part in ("demos", "branches"):
+        (folder / part).mkdir(parents=True)
+    jobs = [
+        (policy, folder, starts[f"{m}{t}-{d}-challenge.npz"], m, t, d, final)
+        for d in DELAYS + PRACTICE
+        for m, t in COURSES
+        if m == "B" or t >= 4
+        for final in (False, True)
+    ]
+    with run.stage("Student mistakes and MCTS alternatives"):
+        results = run.map(investigate, jobs)
+        write_json(folder / "races.json", results)
+    return [folder / "demos" / row["file"] for row in results]
+
+
+def run_experiment(run: Run, sources: list[Path], compare: bool, actor: Path | None) -> None:
     if sources:
         paths = []
         for src in sources:
@@ -85,10 +106,12 @@ def run_experiment(run: Run, sources: list[Path], compare: bool) -> None:
             paths.extend(files)
     else:
         paths = teacher(run)
+    if actor is not None:
+        paths.extend(selfplay(run, actor, paths))
     if len({p.name for p in paths}) != len(paths):
         raise ValueError("Duplicate training races")
     with run.stage("Prepare targets"):
-        data = samples(paths, "cuda" if torch.cuda.is_available() else "cpu")
+        data = samples(paths, "cuda" if torch.cuda.is_available() else "cpu", recovery=actor is not None)
         write_json(run.out / "training.json", dict(**data.counts, files=sorted(p.name for p in paths)))
         print(data.counts, flush=True)
     train(run, data, run.out, PASSES)
@@ -109,11 +132,12 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=cores())
     parser.add_argument("--source", type=Path, action="append", default=[], help="Reuse a verified collection")
     parser.add_argument("--compare", action="store_true", help="Also train without auxiliary branch losses")
+    parser.add_argument("--actor", type=Path, help="Use a frozen student to collect additional recovery examples")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     run = Run(args.out, args.workers, rom_path)
     try:
-        run_experiment(run, args.source, args.compare)
+        run_experiment(run, args.source, args.compare, args.actor)
     finally:
         run.close()
 

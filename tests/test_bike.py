@@ -2,6 +2,7 @@
 
 import os
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import mario_single_env as native
@@ -18,6 +19,7 @@ from excitebike.game import Race
 from excitebike.game import buttons
 from excitebike.game import next_race
 from excitebike.game import start
+from excitebike.learn import avoidance_loss
 from excitebike.learn import batches
 from excitebike.policy import Policy
 from excitebike.policy import load
@@ -187,3 +189,68 @@ def test_crash_risk_changed_when_the_same_rivals_were_listed_in_a_different_orde
     permuted[:, -rivals.numel() :] = rivals.flip(1).flatten(1)
     model = Policy()
     torch.testing.assert_close(model.hazard(x), model.hazard(permuted))
+
+
+@pytest.mark.skipif(not os.getenv("EXCITEBIKE_DATA"), reason="requires saved losing and winning races")
+def test_a_second_place_race_can_teach_which_steering_choices_to_avoid() -> None:
+    root = Path(os.environ["EXCITEBIKE_DATA"])
+    first, second = [root / "demos" / f"B5-20-{leg}.npz" for leg in ("challenge", "final")]
+    data = samples([first, second], "cpu", recovery=True)
+    with (
+        np.load(root / "branches" / first.name) as a,
+        np.load(root / "branches" / second.name) as b,
+        np.load(second) as d,
+    ):
+        assert int(d["rank"]) == 2
+        n = len(a["states"])
+        roots = b["indices"][:, 0, 0] + n
+        neutral = d["trace"][:, :9]
+        crash = (neutral["end"] == 1) & (neutral["inputs"][:, :, 2, 0] == 0)
+        valid = crash.any(1) & ~crash.all(1)
+        assert valid.any() and (~valid).any()
+        expected = np.column_stack((roots[valid], crash[valid]))
+        np.testing.assert_array_equal(data.alternatives[data.alternatives[:, 0] >= n], expected)
+        assert (data.expert[:, 0] < n).all()
+
+
+@pytest.mark.skipif(not os.getenv("EXCITEBIKE_DATA"), reason="requires a second-place finish")
+def test_a_gradient_step_on_a_losing_race_reduces_the_probability_of_unsafe_moves() -> None:
+    root = Path(os.environ["EXCITEBIKE_DATA"])
+    first, second = [root / "demos" / f"B5-20-{leg}.npz" for leg in ("challenge", "final")]
+    data = samples([first, second], "cpu", recovery=True)
+    with np.load(root / "branches" / first.name) as a:
+        pair = data.alternatives[data.alternatives[:, 0] >= len(a["states"])][:1]
+    obs, unsafe = pair[:, 0], pair[0, 1:].bool()
+    model = Policy()
+    optimizer = torch.optim.SGD([model.steer.bias], lr=0.1)
+
+    @torch.no_grad()
+    def mass() -> float:
+        _, score = model(data.x[obs], data.tiles[obs].long())
+        return float(score.softmax(1)[0, unsafe].sum())
+
+    before = mass()
+    avoidance_loss(model, replace(data, alternatives=pair), torch.Generator()).backward()
+    optimizer.step()
+    assert mass() < before
+
+
+@pytest.mark.skipif(
+    not (os.getenv("EXCITEBIKE_DATA") and os.getenv("EXCITEBIKE_SELFPLAY")), reason="requires a student recovery run"
+)
+def test_a_student_first_still_contributes_only_search_targets() -> None:
+    folder = Path(os.environ["EXCITEBIKE_SELFPLAY"])
+    first = Path(os.environ["EXCITEBIKE_DATA"]) / "demos" / "B5-20-challenge.npz"
+    for student in sorted((folder / "demos").glob("*.npz")):
+        with np.load(student) as race:
+            if int(race["rank"]) == 1:
+                assert race["forced"].sum() == 3
+                assert int(race["selected"].sum()) == len(race["trace"]) < len(race["ram"])
+                extra = int(np.count_nonzero(race["trace"]["inputs"][..., 0]))
+                break
+    else:
+        pytest.fail("No firsts in the student data")
+    teacher = samples([first], "cpu")
+    mixed = samples([first, student], "cpu", recovery=True)
+    assert len(mixed.branches) == len(teacher.branches) + extra
+    assert torch.equal(mixed.expert[:, 1:], teacher.expert[:, 1:])

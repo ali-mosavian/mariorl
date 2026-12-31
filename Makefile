@@ -3,6 +3,7 @@ BUILD ?= $(CURDIR)/build
 ROM ?= $(MARIO_ROM)
 RUN ?= $(BUILD)/policy
 BIKE_RUN ?= $(BUILD)/excitebike
+BIKE_MODEL ?= $(BIKE_RUN)
 MCTS_LEAF ?= progress
 WORKERS ?= $(shell getconf _NPROCESSORS_ONLN)
 export MARIO_ROM := $(ROM)
@@ -12,7 +13,7 @@ export MKL_NUM_THREADS := 1
 export OPENBLAS_NUM_THREADS := 1
 export MPLBACKEND := Agg
 
-.PHONY: setup native train evaluate recovery test verify bike bike-evaluate bike-verify
+.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-verify
 
 setup:
 	uv sync --frozen
@@ -43,9 +44,14 @@ verify: native
 bike: native
 	$(PYTHON) -m excitebike.train --out "$(BIKE_RUN)" --workers $(WORKERS) $(BIKE_ARGS)
 
+bike-recovery: native
+	$(PYTHON) -m excitebike.train --out "$(BIKE_RUN)/recovery" --workers $(WORKERS) \
+		--source "$(BIKE_RUN)" --actor "$(BIKE_RUN)/policy.pt" $(BIKE_ARGS)
+
 bike-evaluate: native
-	$(PYTHON) -m excitebike.evaluate "$(BIKE_RUN)/policy.pt" --out "$(BIKE_RUN)/repeat" --workers $(WORKERS)
+	$(PYTHON) -m excitebike.evaluate "$(BIKE_MODEL)/policy.pt" --out "$(BIKE_MODEL)/repeat" --workers $(WORKERS)
 
 bike-verify: native
-	EXCITEBIKE_DATA="$(abspath $(BIKE_RUN))" EXCITEBIKE_POLICY="$(abspath $(BIKE_RUN))/policy.pt" \
+	EXCITEBIKE_DATA="$(abspath $(BIKE_RUN))" EXCITEBIKE_POLICY="$(abspath $(BIKE_MODEL))/policy.pt" \
+		EXCITEBIKE_SELFPLAY="$(wildcard $(abspath $(BIKE_MODEL))/selfplay)" \
 		$(PYTHON) -m pytest -q tests/test_bike.py
