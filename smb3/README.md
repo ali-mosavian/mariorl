@@ -18,7 +18,7 @@ make smb3-verify
 make smb3-audit
 ```
 
-Set `SMB3_RUN` to a new directory for each experiment. `WORKERS` defaults to the host CPU count. Tinytim used 32 workers and CUDA. The pinned FCEUmm includes the pending DMC sample in snapshots. Rebuild older snapshots by replaying the inputs.
+Set `SMB3_RUN` to a new directory for each experiment. `WORKERS` defaults to the host CPU count. Tinytim used 32 workers and CUDA. The teacher searches 32 attempts per course by default. Change `SMB3_ATTEMPTS` to override it. The pinned FCEUmm includes the pending DMC sample in snapshots. Rebuild older snapshots by replaying the inputs.
 
 For just the uninterrupted rendered run, set `SMB3_MODEL` to any directory containing `policy.pt` and run `make smb3-play`. It prints the results without opening a window. No teacher files, rewinds or search are used in this mode.
 

@@ -8,7 +8,6 @@ SMB3_ACTOR ?= $(SMB3_RUN)/pretrained
 SMB3_PLAY ?= $(SMB3_RUN)/selfplay
 SMB3_MODEL ?= $(SMB3_PLAY)
 SMB3_WORKER ?= $(SMB3_RUN)/worker
-SMB3_ATTEMPTS ?= 32
 BIKE_RUN ?= $(BUILD)/excitebike
 BIKE_MODEL ?= $(BIKE_RUN)
 BIKE_ROUND ?= 10
@@ -59,7 +58,8 @@ verify: native
 smb3-train smb3-selfplay smb3-rehearse: export NUMPY_MADVISE_HUGEPAGE ?= 0
 
 smb3-teacher: native
-	$(PYTHON) -m smb3.teacher --workers $(WORKERS) --out "$(SMB3_TEACHER)" --attempts $(SMB3_ATTEMPTS) $(SMB3_ARGS)
+	$(PYTHON) -m smb3.teacher --workers $(WORKERS) --out "$(SMB3_TEACHER)" \
+		$(if $(SMB3_ATTEMPTS),--attempts $(SMB3_ATTEMPTS)) $(SMB3_ARGS)
 
 smb3-train: native
 	$(PYTHON) -m smb3.train --workers $(WORKERS) --source "$(SMB3_TEACHER)" --out "$(SMB3_ACTOR)" $(SMB3_ARGS)

@@ -107,7 +107,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=cores())
-    parser.add_argument("--attempts", type=int, default=16)
+    parser.add_argument("--attempts", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.attempts <= 0 or args.workers <= 0:
