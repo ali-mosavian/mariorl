@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
 
 import numpy as np
 from mario_single_env import MarioSingleEnv as Game
 from mario_single_env import bike
+
+from mario_rl.rom import checked_rom
 
 SHA256 = "372654d4c62d214d92200288611ff176ae1727949c6f012e2fc95bf2452a33d7"
 COURSES = tuple((mode, track) for mode in ("A", "B") for track in range(1, 6))
@@ -44,13 +43,7 @@ class Result:
 
 @cache
 def rom_path() -> str:
-    path = Path(os.environ.get("EXCITEBIKE_ROM", "")).expanduser()
-    if not path.is_file():
-        raise FileNotFoundError("Set EXCITEBIKE_ROM to your Excitebike NES file")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != SHA256:
-        raise ValueError(f"Different ROM ({digest}). Expected {SHA256}")
-    return str(path.resolve())
+    return checked_rom("EXCITEBIKE_ROM", SHA256)
 
 
 def racing(ram: np.ndarray, state: int) -> bool:

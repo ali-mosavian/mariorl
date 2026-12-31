@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 from functools import cache
-from pathlib import Path
 
 from mario_single_env import MarioSingleEnv as Game
+
+from mario_rl.rom import checked_rom
 
 type Level = tuple[int, int]
 LEVELS = tuple((w, s) for w in range(1, 9) for s in range(1, 5))
@@ -18,13 +17,7 @@ ROM_SHA256 = "ec299b990e8bfee8ba46e3f61d63b2e1ae5b8a2e431de84e2e4bbd692dc53586"
 
 @cache
 def rom_path() -> str:
-    path = Path(os.environ.get("MARIO_ROM", "")).expanduser()
-    if not path.is_file():
-        raise FileNotFoundError("Set MARIO_ROM to the path of your Super Mario Bros. NES file")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != ROM_SHA256:
-        raise ValueError(f"Different ROM ({digest}). Expected {ROM_SHA256}")
-    return str(path.resolve())
+    return checked_rom("MARIO_ROM", ROM_SHA256)
 
 
 def power_on() -> Game:

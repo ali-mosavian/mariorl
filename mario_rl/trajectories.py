@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from enum import IntEnum
 from pathlib import Path
 
 import numpy as np
@@ -14,14 +13,8 @@ from .game import Level
 from .game import advance
 from .game import confirm_finish
 from .game import terminal
+from .outcomes import Result
 from .policy import previous
-
-
-class Result(IntEnum):
-    WIN = 0
-    DEATH = 1
-    STALL = 2
-    CUTOFF = 3
 
 
 @dataclass(slots=True, frozen=True)

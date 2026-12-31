@@ -9,19 +9,17 @@ import os
 import secrets
 import socket
 import time
-from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import wait
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
-from threading import Thread
 
 from mario_rl.runtime import Run
 from mario_rl.runtime import cores
+from mario_rl.transport import Endpoint
+from mario_rl.transport import PrivateServer
+from mario_rl.transport import connection
+from mario_rl.transport import connection_args
 
 from .checkpoint import WEIGHTS
 from .checkpoint import ActorSource
@@ -29,53 +27,13 @@ from .checkpoint import shared_actor
 from .coordinator import PARTS
 from .coordinator import Round
 from .game import rom_path
-from .remote import Endpoint
-from .remote import connection
-from .remote import connection_args
 from .riding import FULL_SEARCH
 from .riding import Lookahead
 from .riding import episode
 
-MAX_MESSAGE = 64 * 1024 * 1024
 
-
-class Request(BaseHTTPRequestHandler):
-    def log_message(self, *args: object) -> None:
-        pass
-
-    def do_POST(self) -> None:
-        if not secrets.compare_digest(self.headers.get("Authorization", ""), self.server.auth):
-            self.send_error(403)
-            return
-        try:
-            length = int(self.headers["Content-Length"])
-            if not 0 < length <= MAX_MESSAGE:
-                raise ValueError("Invalid request size")
-            packet = self.rfile.read(length)
-            header, sep, data = packet.partition(b"\n")
-            if not sep or len(packet) != length:
-                raise ValueError("Truncated request")
-            args = json.loads(header)
-            # Read uploads concurrently. Each assignment and refund is still atomic.
-            with self.server.dispatch_lock:
-                result = self.server.dispatch(self.path, args, data)
-            body = result if isinstance(result, bytes) else json.dumps(result, allow_nan=False).encode()
-        except (ValueError, KeyError, TypeError) as error:
-            print(f"Invalid {self.path} request: {error}", flush=True)
-            self.send_error(400)
-            return
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-class Server(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], auth: str) -> None:
-        self.auth = auth
-        self.dispatch_lock = Lock()
-        self.run: Round | None = None
-        super().__init__(address, Request)
+class Server(PrivateServer):
+    run: Round | None = None
 
     def dispatch(self, path: str, fields: dict, data: bytes) -> dict | bool | bytes:
         run = self.run
@@ -96,23 +54,6 @@ class Server(ThreadingHTTPServer):
                 return run.weights[path.removeprefix("/")]
             case _:
                 raise ValueError("Invalid request")
-
-    def get_request(self) -> tuple[socket.socket, tuple]:
-        sock, client = super().get_request()
-        sock.settimeout(15)
-        return sock, client
-
-    @contextmanager
-    def online(self) -> Iterator[Server]:
-        with self:
-            thread = Thread(target=self.serve_forever, kwargs=dict(poll_interval=0.1), daemon=True)
-            thread.start()
-            print(f"Ready on {self.server_address[0]}:{self.server_address[1]}", flush=True)
-            try:
-                yield self
-            finally:
-                self.shutdown()
-                thread.join()
 
     def collect(self, current: Round, local: Run | None = None) -> None:
         self.run = current
