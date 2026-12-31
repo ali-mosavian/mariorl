@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+from mario_single_env import smb3 as native
+
 from .game import BUTTONS
 from .game import DOWN
 from .game import JUMP
@@ -14,8 +16,8 @@ from .game import UP
 from .game import A
 from .observation import Scene
 
-CHUNK = 6
-WIDTH = 7
+CHUNK = native.chunk
+WIDTH = native.width
 
 
 def propose(scene: Scene, previous: int, rng: random.Random, *, guided: bool) -> list[bytes]:

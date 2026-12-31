@@ -10,6 +10,11 @@ from mario_single_env import MarioSingleEnv
 
 from excitebike import game as bike
 from excitebike.search import search
+from smb3 import game as smb3
+from smb3.overworld import boot
+from smb3.overworld import enter
+from smb3.search import plan
+from smb3.traces import Trace as CourseTrace
 
 
 def python_frame(*args: object) -> Never:
@@ -41,3 +46,18 @@ def test_an_interrupted_expansion_must_not_advance_the_live_rider() -> None:
     with pytest.raises(RuntimeError, match="interrupted"):
         search(env, Interrupted(42), 48)
     np.testing.assert_array_equal(env.save_state(), root)
+
+
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+def test_native_mapped_search_keeps_all_simulated_controls_and_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
+    game = smb3.Console()
+    boot(game)
+    course, _ = enter(game)
+    trace = CourseTrace()
+    monkeypatch.setattr(game, "step", python_frame)
+    choice = plan(game, course, 0, random.Random(42), trace)
+    assert choice.pads == bytes([smb3.JUMP]) * 24
+    data = trace.archive(b"")
+    data.validate()
+    assert trace.counts == {"STALL": 2, "CUTOFF": 14}
+    assert data.steps["frames"].sum() == 936

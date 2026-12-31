@@ -1,5 +1,6 @@
 """Game transitions exercised with controller input from power-on."""
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -11,10 +12,12 @@ from smb3.game import Console
 from smb3.game import Signal
 from smb3.game import position
 from smb3.observation import Scene
+from smb3.observation import observe
 from smb3.overworld import Course
 from smb3.overworld import boot
 from smb3.overworld import enter
 from smb3.overworld import finish
+from smb3.overworld import in_control
 from smb3.search import progress
 
 pytestmark = pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
@@ -51,6 +54,38 @@ def replay_buttons(name: str = "replay", *, full: bool = False) -> bytes:
     log = Path(__file__).with_name(f"smb3-{name}.txt").read_text()
     log = (log if full else log.partition("\n\n")[0]).split()
     return b"".join(bytes([int(pad, 16)]) * int(n) for pad, n in (token.split("x") for token in log))
+
+
+def readings(game: Console, pads: bytes) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    count = 0
+    for i, pad in enumerate(pads):
+        game.step(pad)
+        if i % 17 == 0 and in_control(game.ram):
+            digest.update(observe(game, pad))
+            count += 1
+    return count, digest.hexdigest()
+
+
+def test_native_observations_match_the_training_encoder_across_bank_switches() -> None:
+    game = Console()
+    # Digests from the original Python encoder over the recorded power-on game.
+    assert readings(game, replay_buttons(full=True)) == (
+        685,
+        "325c683295284d5df0cd76593e8437c0f5932837c7b6248d4f0344a590d5c18a",
+    )
+    assert finish(game, Course(1, (8, 10), 8))[0]
+    course, _ = enter(game)
+    assert readings(game, replay_buttons("encounter")) == (
+        57,
+        "380af72cf1555a634d2cb6ba77ddcf9663b767424b2509a4777d1455c8867090",
+    )
+    assert finish(game, course)[0]
+    enter(game)
+    assert readings(game, replay_buttons("airship")) == (
+        148,
+        "99345a91d8f951c793be565529f900ce51387a9648c889afedbbb55acd111dbd",
+    )
 
 
 def test_third_card_bonus_does_not_add_596_uncontrollable_frames_to_play() -> None:

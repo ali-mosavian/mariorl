@@ -216,18 +216,24 @@ py::array_t<uint8_t> MarioSingleEnv::ram_buffer() {
     return py::array_t<uint8_t>({NES_RAM_SIZE}, {1}, game_->ram, py::cast(this));
 }
 
-py::bytes MarioSingleEnv::cartridge_ram() const {
-    // Bank switches and state loads can remap individual pages. Never export a live pointer.
-    constexpr size_t base = 0x6000, page_size = 2048;
-    char copy[0x2000];
+CartridgeRam MarioSingleEnv::mapped_ram() const {
+    CartridgeRam view;
     const auto &cart = instance_.ctx->cart;
-    for (size_t offset = 0; offset < sizeof(copy); offset += page_size) {
-        const auto address = base + offset;
-        const auto page = address / page_size;
+    for (size_t i = 0; i < view.pages.size(); ++i) {
+        const auto address = 0x6000 + i * CartridgeRam::page_size;
+        const auto page = address / CartridgeRam::page_size;
         if (!cart.PRGIsRAM[page] || !cart.Page[page])
             throw std::runtime_error("No complete RAM mapping at $6000-$7fff");
-        std::memcpy(copy + offset, cart.Page[page] + address, page_size);
+        view.pages[i] = cart.Page[page] + address;
     }
+    return view;
+}
+
+py::bytes MarioSingleEnv::cartridge_ram() const {
+    auto view = mapped_ram();
+    char copy[CartridgeRam::size];
+    for (size_t i = 0; i < view.pages.size(); ++i)
+        std::memcpy(copy + i * CartridgeRam::page_size, view.pages[i], CartridgeRam::page_size);
     return py::bytes(copy, sizeof(copy));
 }
 

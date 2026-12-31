@@ -2,7 +2,16 @@
 
 #include "fceumm_interface.h"
 #include "mario_game.h"
+#include <array>
 #include <map>
+
+// A view is valid only until the next mapper write, frame or state restore.
+struct CartridgeRam {
+    static constexpr int page_size = 2048, size = 0x2000;
+    std::array<const uint8_t *, size / page_size> pages;
+
+    uint8_t operator[](size_t offset) const { return pages.at(offset / page_size)[offset % page_size]; }
+};
 
 class MarioSingleEnv {
 public:
@@ -22,6 +31,7 @@ public:
     void load_search_state(const py::bytes &snapshot);
     const uint8_t *ram_data() const { return game_->ram; }
     py::array_t<uint8_t> ram_buffer();
+    CartridgeRam mapped_ram() const;
     py::bytes cartridge_ram() const;
     py::array_t<uint8_t> screen_buffer();
     py::array_t<uint8_t> save_state();
