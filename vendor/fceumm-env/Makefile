@@ -4,7 +4,8 @@ PYBIND11_INCLUDE := $(shell $(PYTHON_CMD) -c 'import pybind11; print(pybind11.ge
 PYTHON_INCLUDE := $(shell $(PYTHON_CMD) -c 'import sysconfig; print(sysconfig.get_config_var("INCLUDEPY"))')
 EXT_SUFFIX := $(shell $(PYTHON_CMD) -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
 
-COMMON_FLAGS := -O3 -march=native -pipe -fPIC -Wall -Wextra -Wno-unused-parameter
+CPU_FLAGS := $(if $(filter arm64 aarch64,$(shell uname -m)),-mcpu=native,-march=native)
+COMMON_FLAGS := -O3 $(CPU_FLAGS) -pipe -fPIC -Wall -Wextra -Wno-unused-parameter
 CXXFLAGS := -std=c++17 $(COMMON_FLAGS) -fvisibility=hidden -ffp-contract=off -MMD -MP
 CFLAGS := -D_DEFAULT_SOURCE -std=c11 $(COMMON_FLAGS) -MMD -MP -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-variable
 PY_INCLUDES := -I$(PYBIND11_INCLUDE) -I$(PYTHON_INCLUDE)
@@ -17,6 +18,10 @@ endif
 ifeq ($(UNAME_S),Darwin)
     LDFLAGS_EXTRA := -undefined dynamic_lookup
 endif
+
+# Profiling applies to the core and its runtime, not the Python bindings.
+CFLAGS += $(PROFILE_FLAGS)
+LDFLAGS_EXTRA += $(PROFILE_FLAGS)
 
 SRC_DIR := src
 BUILD_DIR := build

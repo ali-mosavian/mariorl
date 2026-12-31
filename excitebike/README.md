@@ -82,7 +82,9 @@ make bike-benchmark BIKE_MODEL=build/excitebike/recovery BIKE_BENCH=build/bench-
 
 Choose a new `BIKE_BENCH` for each trial. The timer includes collector startup, saving and worker shutdown. Compilation, the independent audit and plotting happen outside the timer. `throughput.json` reports live frames per wall second and a SHA-256 over all race and branch archives in race order. `selfplay.png` plots rewards and firsts when races finish. The round directory holds the raw data and `by-track.csv`.
 
-On Linux x86-64, `NROM_JIT=1` enables the optional FCEUmm recompiler for supported NROM cartridges. Other mappers keep the interpreter. Omit both build switches for a portable build. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
+On x86-64 Linux and both Intel and Apple Silicon Macs, `NROM_JIT=1` enables the optional FCEUmm recompiler for supported NROM cartridges. Other mappers keep the interpreter. Omit both build switches for a portable build. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
+
+On Apple Silicon, use native arm64 Python and the Xcode command line tools with `xcrun llvm-profdata`. Set `WORKERS` to the Mac’s CPU count or omit it. Keep the same host and math backend when comparing trace hashes. Small differences in value predictions can break search ties across machines.
 
 With `MKL_CBWR=COMPATIBLE`, MKL workers on one host share the round's weights through a temporary memory map. Each worker owns its emulator, search cache and model scratch space. On AVX-512 builds, each worker checks single-row matrix products against PyTorch before enabling the packed kernel. Other backends keep ordinary PyTorch inference. The benchmark sets the MKL mode before launching the collector.
 
@@ -108,7 +110,7 @@ On each extra machine, join at any time. Set `WORKERS` to limit the number of lo
 make bike-join BIKE_HOST=tinytim
 ```
 
-On Linux with GCC, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the core and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.
+With GCC on Linux or Apple Clang on macOS, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the core and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.
 
 Check throughput from any checkout with Python 3 and the key.
 

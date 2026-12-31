@@ -1,4 +1,4 @@
-"""Build the local FCEUmm worker with GCC profile feedback from real Excitebike searches."""
+"""Build the local FCEUmm worker with profile feedback from real Excitebike searches."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import random
 import subprocess
 import sys
 import sysconfig
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -33,6 +35,38 @@ def exercise() -> None:
             trace.update(race.ram)
             trace.update(str(branches).encode())
     print(trace.hexdigest())
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    cc: str
+    cxx: str
+    generate: str
+    feedback: Callable[[], str]
+
+
+def gcc_profile(folder: Path) -> Profile:
+    def feedback() -> str:
+        if not any(folder.rglob("*x6502.gcda")):
+            raise RuntimeError("Missing GCC profile for the CPU interpreter")
+        return f"-fprofile-use={folder} -fprofile-correction -fprofile-partial-training"
+
+    return Profile("gcc", "g++", f"-fprofile-generate={folder} -fprofile-update=single", feedback)
+
+
+def apple_profile(folder: Path) -> Profile:
+    raw = folder / "core.profraw"
+    merged = folder / "core.profdata"
+
+    def feedback() -> str:
+        tool = ["xcrun", "llvm-profdata"]
+        subprocess.run([*tool, "merge", str(raw), "-o", str(merged)], check=True)
+        counters = subprocess.check_output([*tool, "show", "--function=X6502_Run", str(merged)])
+        if b"X6502_Run:" not in counters:
+            raise RuntimeError("Missing Clang profile for the CPU interpreter")
+        return f"-fprofile-instr-use={merged}"
+
+    return Profile("clang", "clang++", f"-fprofile-instr-generate={raw}", feedback)
 
 
 def optimize(out: Path, workers: int) -> None:
@@ -60,6 +94,7 @@ def optimize(out: Path, workers: int) -> None:
         work = Path(directory).resolve()
         counters = work / "counters"
         counters.mkdir()
+        profile = (apple_profile if sys.platform == "darwin" else gcc_profile)(counters)
         obj = work / "obj"
         lib = work / name
         command = [
@@ -71,24 +106,24 @@ def optimize(out: Path, workers: int) -> None:
             f"PYTHON_CMD={sys.executable}",
             f"BUILD_DIR={obj}",
             f"SINGLE_MARIO_TARGET={lib}",
-            "CXX=g++",
+            f"CC={profile.cc}",
+            f"CXX={profile.cxx}",
         ]
 
         def build(flags: str) -> bytes:
-            subprocess.run([*command, f"CC=gcc {flags}", f"LDFLAGS_EXTRA={flags}"], check=True)
+            subprocess.run([*command, f"PROFILE_FLAGS={flags}"], check=True)
             return subprocess.check_output(
                 [sys.executable, "-m", "excitebike.pgo", "--exercise"],
                 cwd=root,
                 env=dict(os.environ, PYTHONPATH=str(work)),
             )
 
-        expected = build(f"-fprofile-generate={counters} -fprofile-update=single")
-        if not any(counters.rglob("*x6502.gcda")):
-            raise RuntimeError("Missing GCC profile for the CPU interpreter")
+        expected = build(profile.generate)
+        flags = profile.feedback()
         # GCC identifies counter files by object path. Rebuild only C objects at those same paths.
         (obj / "core").rename(work / "instrumented")
         lib.unlink()
-        actual = build(f"-fprofile-use={counters} -fprofile-correction -fprofile-partial-training")
+        actual = build(flags)
         if expected != actual:
             raise RuntimeError("Optimized core changed a search result")
         stamp.unlink(missing_ok=True)
