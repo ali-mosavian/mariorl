@@ -28,13 +28,14 @@ class Prediction(nn.Module):
 
     def loss(self, net: Policy, data: Samples, index: torch.Tensor) -> torch.Tensor:
         obs, pad, steer, horizon, n, end = data.branches[index].long().unbind(dim=1)
-        features = net.features(data.x[obs], data.tiles[obs].long())
+        state, tiles = data.inputs(obs)
+        features = net.features(state, tiles)
         x = torch.cat((features, data.context[obs], horizon[:, None] / HORIZON), dim=1)
         value = self.value(x).squeeze(1)
         a = self.action(steer + len(STEERING) * (pad - 1))
         prediction = self.outcome(torch.cat((x, a), dim=1))
         loss = F.cross_entropy(prediction, end, reduction="none") + (value - data.values[index]).square()
-        raw = net.hazard(data.x[obs])
+        raw = net.hazard(state)
         risk = raw.gather(1, steer[:, None, None].expand(-1, 1, net.windows)).squeeze(1)
         when = torch.arange(1, net.windows + 1, device=index.device)
         target = (end[:, None] == Outcome.CRASH) & (n[:, None] <= when)
@@ -57,7 +58,7 @@ def avoidance_loss(net: Policy, data: Samples, rng: torch.Generator) -> torch.Te
     ids = torch.randint(len(data.alternatives), (160,), device=data.x.device, generator=rng)
     pair = data.alternatives[ids]
     states = pair[:, 0]
-    _, score = net(data.x[states], data.tiles[states].long())
+    _, score = net(*data.inputs(states))
     return unsafe_cost(score, pair[:, 1:].bool()).mean()
 
 
@@ -73,7 +74,7 @@ def accuracy(net: Policy, data: Samples, examples: torch.Tensor) -> float:
     correct = torch.zeros((), device=data.x.device, dtype=torch.long)
     for chunk in examples.split(8192):
         obs, pad, direction = chunk.unbind(dim=1)
-        throttle, steer = net(data.x[obs], data.tiles[obs].long())
+        throttle, steer = net(*data.inputs(obs))
         correct += ((throttle.argmax(1) == pad - 1) & (steer.argmax(1) == direction)).sum()
     return float(correct / len(examples))
 
@@ -108,7 +109,7 @@ def fit(
     for epoch in range(1, epochs[-1] + 1):
         for batch in torch.randperm(n, device=device).split(batch_size):
             obs, pad, direction = data.expert[batch].unbind(dim=1)
-            throttle, steer = net(data.x[obs], data.tiles[obs].long())
+            throttle, steer = net(*data.inputs(obs))
             loss = F.cross_entropy(throttle, pad - 1) + F.cross_entropy(steer, direction, weight=weights)
             if passes:
                 idx = next(aux)
@@ -144,7 +145,7 @@ def fit(
         obs, pad, direction = data.standard.unbind(dim=1)
         optimizer = torch.optim.AdamW(net.parameters(), lr=0.00015)
         for _ in range(128):
-            throttle, steer = net(data.x[obs], data.tiles[obs].long())
+            throttle, steer = net(*data.inputs(obs))
             loss = F.cross_entropy(throttle, pad - 1) + F.cross_entropy(steer, direction)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()

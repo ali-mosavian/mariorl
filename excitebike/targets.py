@@ -30,6 +30,10 @@ class Samples:
     counts: dict
     expert_weights: torch.Tensor
 
+    def inputs(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        # The tile vocabulary fits in a byte. Use the narrowest indices supported by Embedding.
+        return self.x[obs], self.tiles[obs].int()
+
 
 def labels(
     indices: np.ndarray, trace: np.ndarray, outcomes: np.ndarray, values: np.ndarray, offset: int

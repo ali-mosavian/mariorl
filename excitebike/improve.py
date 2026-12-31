@@ -9,6 +9,7 @@ from pathlib import Path
 import torch
 from torch.nn import functional as F
 
+from .cuda_graph import CudaBackward
 from .game import STEERING
 from .learn import AVOIDANCE_WEIGHT
 from .learn import Prediction
@@ -21,11 +22,12 @@ from .targets import Samples
 
 BRANCH_BATCH = 4096
 PASSES = 2
+MIN_GRAPH_STEPS = 256
 
 
 def clone(net: Policy, data: Samples, batch: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
     obs, pad, direction = data.expert[batch].unbind(dim=1)
-    throttle, steer = net(data.x[obs], data.tiles[obs].long())
+    throttle, steer = net(*data.inputs(obs))
     motor = F.cross_entropy(throttle, pad - 1, reduction="none")
     steering = F.cross_entropy(steer, direction, weight=weights, reduction="none")
     return ((motor + steering) * data.expert_weights[batch]).mean()
@@ -74,26 +76,35 @@ def improve(
     expert_batches = batches(len(data.expert), steps, rounds, device, seed + 2)
     rng = torch.Generator(device=device).manual_seed(seed + 3)
     weights = torch.tensor([1.0] + [1.6] * (len(STEERING) - 1), device=device)
-    optimizer = torch.optim.AdamW([*net.parameters(), *head.parameters()], lr=0.00024)
+    capture = device.type == "cuda" and steps >= MIN_GRAPH_STEPS
+    optimizer = torch.optim.AdamW(
+        [*net.parameters(), *head.parameters()], lr=0.00024, foreach=True if capture else None
+    )
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps, eta_min=0.000025)
     used = imitated = 0
     history = []
     accum = torch.zeros(4, device=device)
     since = 0
-    for step, (branches, winners) in enumerate(zip(branch_batches, expert_batches, strict=True), 1):
+
+    def backward(branches: torch.Tensor, winners: torch.Tensor) -> None:
         replay = torch.randint(len(original.expert), (192,), device=device, generator=rng)
         policy = clone(net, data, winners, weights)
         anchor = clone(net, original, replay, weights)
         auxiliary = head.loss(net, data, branches)
         avoid = avoidance_loss(net, data, rng) if len(data.alternatives) else policy.new_zeros(())
         loss = policy + 0.35 * anchor + 0.35 * auxiliary + AVOIDANCE_WEIGHT * avoid
-        optimizer.zero_grad(set_to_none=True)
+        # All captured shapes must write the same gradient buffers read by AdamW.
+        optimizer.zero_grad(set_to_none=not capture)
         loss.backward()
+        accum.add_(torch.stack((policy, anchor, auxiliary, avoid)).detach())
+
+    train_batch = CudaBackward(backward, rng) if capture else backward
+    for step, (branches, winners) in enumerate(zip(branch_batches, expert_batches, strict=True), 1):
+        train_batch(branches, winners)
         optimizer.step()
         schedule.step()
         used += len(branches)
         imitated += len(winners)
-        accum += torch.stack((policy, anchor, auxiliary, avoid)).detach()
         since += 1
         if step % 1024 == 0 or step == steps:
             if not torch.isfinite(accum).all():

@@ -61,6 +61,8 @@ Within a race, the search reuses four-frame transitions only when the complete s
 
 The rider sometimes tries a close alternative or takes a four-frame tilt. Both are excluded from imitation. All visits still train value, outcomes and crash risk. Only first-place races supply imitation targets. The policy and value head continue from the previous round. Each update also rehearses original teacher moves.
 
+On CUDA, self-play training warms up with real updates, then replays one graph per batch shape. This keeps every sample in uneven batches. CPU runs and short rounds use the same losses without graph capture.
+
 An extra input identifies the current track from RAM. It distinguishes identical openings that need different lane changes. Its embedding starts at zero so the first collection uses the original scores.
 
 A first earns 1. A clean first earns 1.25. A crash, overheat or an abrupt speed drop of at least 0.25 pixels per frame costs the clean bonus. The check runs every NES frame. Normal jump drag and throttle changes stay below the threshold in the standard demonstrations.
