@@ -15,6 +15,10 @@ struct Prefix {
     uint32_t buttons = 0;
     static_assert(hold == sizeof(buttons));
 
+    Prefix(const py::bytes &state, const uint8_t *pads) : snapshot(state) {
+        std::memcpy(&buttons, pads, sizeof(buttons));
+    }
+
     std::string_view bytes() const {
         return {PyBytes_AS_STRING(snapshot.ptr()), static_cast<size_t>(PyBytes_GET_SIZE(snapshot.ptr()))};
     }
@@ -51,9 +55,13 @@ template <class Result> class PrefixCache {
     PrefixCache(const PrefixCache &) = delete;
     PrefixCache &operator=(const PrefixCache &) = delete;
 
+    Result find(const py::bytes &state, const uint8_t *pads) const {
+        auto it = index.find(Prefix(state, pads));
+        return it == index.end() ? Result{} : it->second->second;
+    }
+
     template <class Run> Result get(const py::bytes &state, const uint8_t *pads, Run run) {
-        Prefix prefix{state};
-        std::memcpy(&prefix.buttons, pads, hold);
+        Prefix prefix(state, pads);
         auto it = index.find(prefix);
         if (it != index.end()) {
             entries.splice(entries.begin(), entries, it->second);

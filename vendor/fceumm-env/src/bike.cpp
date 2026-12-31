@@ -62,7 +62,7 @@ static py::list search(Simulator &sim, const py::bytes &pads, const Vector &pena
     auto start = std::make_shared<Step>();
     start->state = snapshot;
     std::memcpy(start->ram.data(), observation(ram), NES_RAM_SIZE);
-    Tree tree(sim, {bytes(pads), penalties.data()}, start, clean);
+    Tree tree(sim, {bytes(pads), penalties.data()}, start, clean, log.horizon);
     auto pick = [&](const int *options, int n) {
         py::list items;
         for (int i = 0; i < n; ++i) items.append(options[i]);
@@ -119,12 +119,14 @@ void bind(py::module_ &m, py::class_<MarioSingleEnv> &console) {
         auto result = score_move(observation(ram), penalty, remaining, scroll, frames);
         return py::make_tuple(result.gain, int(result.end));
     });
-    PYBIND11_NUMPY_DTYPE(Trace, inputs, score, value, utility, clean_first);
+    PYBIND11_NUMPY_DTYPE(ShortTrace, inputs, score, value, utility, clean_first);
+    PYBIND11_NUMPY_DTYPE(FullTrace, inputs, score, value, utility, clean_first);
     py::class_<Ledger>(module, "Ledger")
-        .def(py::init([](int n) {
+        .def(py::init([](int n, int horizon) {
             if (n <= 0 || n > INT32_MAX / max_states) throw std::invalid_argument("Invalid race length");
-            return Ledger(n);
-        }))
+            if (horizon != 2 && horizon != depth) throw std::invalid_argument("Invalid search depth");
+            return Ledger(n, horizon);
+        }), py::arg("length"), py::arg("horizon") = depth)
         .def_readonly("states", &Ledger::states)
         .def_readonly("outcomes", &Ledger::outcomes)
         .def_readonly("ranks", &Ledger::ranks)
@@ -135,6 +137,9 @@ void bind(py::module_ &m, py::class_<MarioSingleEnv> &console) {
         .def_readonly("size", &Ledger::size);
     py::class_<Simulator>(module, "Simulator")
         .def(py::init<py::object, int, py::function, py::function>())
+        .def("reuse_clean", [](const Simulator &sim, MarioSingleEnv &live, const py::bytes &pads) {
+            return PyBytes_GET_SIZE(pads.ptr()) == period && sim.reuse_clean(live, bytes(pads));
+        })
         .def("play", &play)
         .def("search", &search);
 }

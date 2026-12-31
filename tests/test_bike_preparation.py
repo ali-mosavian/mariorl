@@ -14,6 +14,8 @@ import pytest
 import torch
 
 from excitebike.game import rom_path
+from excitebike.riding import episode
+from excitebike.stream import Pipeline
 from excitebike.targets import samples
 from mario_rl.runtime import Run
 
@@ -41,11 +43,8 @@ def test_target_preparation_uses_workers_without_reweighting_losing_races(tmp_pa
         run.close()
 
 
-@pytest.mark.skipif(not os.getenv("EXCITEBIKE_DATA"), reason="requires recorded wins and losses")
-def test_tiny_shared_memory_does_not_drop_races_or_overflow_worker_transfers(monkeypatch: pytest.MonkeyPatch) -> None:
-    demos = Path(os.environ["EXCITEBIKE_DATA"]) / "demos"
-    paths = [demos / f"B5-20-{leg}.npz" for leg in ("challenge", "final")]
-    expected = samples(paths, "cpu", recovery=True)
+@pytest.fixture
+def small_pool(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     capacity = 64 * 1024
     statvfs = os.statvfs
 
@@ -65,8 +64,15 @@ def test_tiny_shared_memory_does_not_drop_races_or_overflow_worker_transfers(mon
         return parts
 
     monkeypatch.setattr(os, "statvfs", limited)
-    run = SimpleNamespace(workers=2, map=transfer)
-    actual = samples(paths, "cpu", recovery=True, run=run)
+    return SimpleNamespace(workers=2, map=transfer, elapsed=0.0)
+
+
+@pytest.mark.skipif(not os.getenv("EXCITEBIKE_DATA"), reason="requires recorded wins and losses")
+def test_tiny_shared_memory_does_not_drop_races_or_overflow_worker_transfers(small_pool: Run) -> None:
+    demos = Path(os.environ["EXCITEBIKE_DATA"]) / "demos"
+    paths = [demos / f"B5-20-{leg}.npz" for leg in ("challenge", "final")]
+    expected = samples(paths, "cpu", recovery=True)
+    actual = samples(paths, "cpu", recovery=True, run=small_pool)
     assert actual.counts == expected.counts
     assert torch.equal(actual.branches, expected.branches)
     assert torch.equal(actual.weights, expected.weights)
@@ -81,3 +87,19 @@ def test_training_avoids_huge_page_stalls_and_allows_overrides(target: str) -> N
     env = {"PATH": os.environ["PATH"]}
     assert subprocess.check_output(cmd, cwd=root, env=env, text=True).strip() == "0"
     assert subprocess.check_output(cmd, cwd=root, env=env | {key: "1"}, text=True).strip() == "1"
+
+
+@pytest.mark.skipif(not os.getenv("EXCITEBIKE_ACTOR"), reason="requires a race with matching search traces")
+def test_stream_exceeded_shared_memory_even_when_whole_round_fell_back_to_local_targets(
+    tmp_path: Path, small_pool: Run
+) -> None:
+    for directory in ("branches", "demos"):
+        (tmp_path / directory).mkdir()
+    actor = Path(os.environ["EXCITEBIKE_ACTOR"])
+    rows = episode(actor, tmp_path, 0, "A", 1, 0, 10001)
+    assert len(rows) == 2
+    stream = Pipeline(small_pool, tmp_path, sum(row["frames"] for row in rows), 1)
+    stream.ready.put(rows)
+    stream.ready.put(None)
+    (block,) = stream._blocks("cpu")
+    assert len(block.data.branches) == sum(row["decisions"] for row in rows)

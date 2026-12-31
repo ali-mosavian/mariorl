@@ -95,12 +95,13 @@ def test_cached_segments_match_uninterrupted_moves_across_turns_and_horizons(mod
         race.play(buttons((2, turn)))
 
 
-def test_native_and_full_snapshot_search_keep_every_visit_value_and_exploration_draw() -> None:
+@pytest.mark.parametrize("depth", (2, 3))
+def test_native_and_full_snapshot_search_keep_every_visit_value_and_exploration_draw(depth: int) -> None:
     live = start("B", 4, 11)
     race = Race(live)
-    model = actor(Path(os.environ["EXCITEBIKE_ACTOR"]))
+    model = actor(Path(os.environ["EXCITEBIKE_ACTOR"]), depth)
     native, reference = Game(rom_path()), CountPrefixes()
-    a, b = Ledger(), Ledger()
+    a, b = Ledger(depth), Ledger(depth)
     rng_a, rng_b = random.Random(44), random.Random(44)
     for i in range(12):
         reference.prefixes.clear()

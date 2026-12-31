@@ -17,6 +17,7 @@ from .game import COURSES
 from .game import PERIOD
 from .game import finish_reward
 from .search import SIMULATIONS
+from .value_search import DEPTH
 from .value_search import value_reversals
 
 
@@ -49,6 +50,9 @@ def inspect(folder: Path, row: dict) -> int:
             raise ValueError(f"Unverified first in {name}")
         if trace.shape != (n, SIMULATIONS) or trace.size != row["rollouts"] or outcomes.shape != trace.shape:
             raise ValueError(f"Missing simulations in {name}")
+        depth = row.get("depth", DEPTH)
+        if trace["inputs"].shape != (n, SIMULATIONS, depth, 2):
+            raise ValueError(f"Incorrect search depth in {name}")
         if not np.all(demo["visits"].sum(1) == SIMULATIONS):
             raise ValueError(f"Missing visits in {name}")
         if not np.array_equal(demo["explored"], chosen != moves[:, 1]):
@@ -66,7 +70,6 @@ def inspect(folder: Path, row: dict) -> int:
 
 def audit(folder: Path, *, run: Run | None = None) -> dict:
     rows = json.loads((folder / "races.json").read_text())
-    config = json.loads((folder / "collection.json").read_text())
     if len({r["file"] for r in rows}) != len(rows):
         raise ValueError("Duplicate self-play races")
     changes = (
@@ -76,6 +79,11 @@ def audit(folder: Path, *, run: Run | None = None) -> dict:
     )
     for row, count in zip(rows, changes, strict=True):
         row["value_changes"] = count
+    return reconcile(folder, rows)
+
+
+def reconcile(folder: Path, rows: list[dict]) -> dict:
+    config = json.loads((folder / "collection.json").read_text())
     stats = totals(rows)
     if stats["frames"] != config["budget"]:
         raise ValueError("Unaccounted live frames")
@@ -86,3 +94,14 @@ def audit(folder: Path, *, run: Run | None = None) -> dict:
     by_course(rows, folder / "by-track.csv")
     write_json(folder / "verified.json", stats)
     return stats
+
+
+def check_targets(data: dict, counts: dict) -> None:
+    for key, field in (
+        ("simulations", "rollouts"),
+        ("decisions", "decisions"),
+        ("outcomes", "outcomes"),
+        ("firsts", "first"),
+    ):
+        if data[key] != counts[field]:
+            raise RuntimeError(f"Training {key} mismatch")

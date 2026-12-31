@@ -14,9 +14,10 @@ from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import wait
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from threading import Thread
 
 from mario_rl.runtime import Run
@@ -31,6 +32,8 @@ from .game import rom_path
 from .remote import Endpoint
 from .remote import connection
 from .remote import connection_args
+from .riding import FULL_SEARCH
+from .riding import Lookahead
 from .riding import episode
 
 MAX_MESSAGE = 64 * 1024 * 1024
@@ -53,7 +56,9 @@ class Request(BaseHTTPRequestHandler):
             if not sep or len(packet) != length:
                 raise ValueError("Truncated request")
             args = json.loads(header)
-            result = self.server.dispatch(self.path, args, data)
+            # Read uploads concurrently. Each assignment and refund is still atomic.
+            with self.server.dispatch_lock:
+                result = self.server.dispatch(self.path, args, data)
             body = result if isinstance(result, bytes) else json.dumps(result, allow_nan=False).encode()
         except (ValueError, KeyError, TypeError) as error:
             print(f"Invalid {self.path} request: {error}", flush=True)
@@ -65,9 +70,10 @@ class Request(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-class Server(HTTPServer):
+class Server(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], auth: str) -> None:
         self.auth = auth
+        self.dispatch_lock = Lock()
         self.run: Round | None = None
         super().__init__(address, Request)
 
@@ -79,7 +85,7 @@ class Server(HTTPServer):
             case "/join":
                 if run is None or run.finished:
                     return {"wait": run is None or not run.last}
-                return {"actor": run.join(**fields)}
+                return {"actor": run.join(**fields), "search": run.config.get("search")}
             case "/poll" if run:
                 if fields["owner"] not in run.workers:
                     return {"done": True, "more": True}
@@ -128,8 +134,10 @@ class Client(Endpoint):
                 break
             if not wait_for_round or not status["wait"]:
                 return False
-            time.sleep(2)
+            time.sleep(0.25)
         digest = status["actor"]
+        search = status.get("search")
+        plan = Lookahead(search["depth"], tuple(search["deep_finals"])) if search else FULL_SEARCH
         cpu = run.total_cpu
         native, rendered = map(int, run.meter[:2])
         for name in WEIGHTS:
@@ -139,10 +147,18 @@ class Client(Endpoint):
             (folder / name).write_bytes(weights)
         print(f"Joined {self.address[0]} with {run.workers} workers, verified both checkpoints", flush=True)
         with shared_actor(folder) as checkpoint:
-            return self._poll(run, folder, checkpoint, owner, cpu, native, rendered)
+            return self._poll(run, folder, checkpoint, owner, cpu, native, rendered, plan)
 
     def _poll(
-        self, run: Run, folder: Path, checkpoint: ActorSource, owner: str, cpu: float, native: int, rendered: int
+        self,
+        run: Run,
+        folder: Path,
+        checkpoint: ActorSource,
+        owner: str,
+        cpu: float,
+        native: int,
+        rendered: int,
+        plan: Lookahead,
     ) -> bool:
         pending = {}
         accepted = frames = 0
@@ -170,11 +186,11 @@ class Client(Endpoint):
                 dest = folder / ticket
                 for part in PARTS:
                     (dest / part).mkdir(parents=True)
-                pending[run.submit(episode, checkpoint, dest, *args)] = ticket
+                pending[run.submit(episode, checkpoint, dest, *args, plan)] = ticket
             if not pending:
-                time.sleep(1)
+                time.sleep(0.1)
                 continue
-            ready, _ = wait(pending, timeout=2, return_when=FIRST_COMPLETED)
+            ready, _ = wait(pending, timeout=0.1 if len(pending) < run.workers else 2, return_when=FIRST_COMPLETED)
             for future in ready:
                 ticket = pending.pop(future)
                 rows = future.result()

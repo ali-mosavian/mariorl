@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 import torch
@@ -18,15 +19,21 @@ from mario_rl.runtime import write_json
 from . import charts
 from . import cluster
 from .audit import audit
+from .audit import check_targets
 from .collect import collect
+from .collect import prepare
 from .coordinator import Round
 from .evaluate import report
 from .game import rom_path
 from .improve import improve
+from .riding import FULL_SEARCH
+from .riding import Lookahead
 from .starts import select
+from .stream import Pipeline
 from .targets import Samples
 from .targets import samples
 from .validation import validate
+from .value_search import DEPTH
 
 
 def checkpoint(run: Run, model: Path, folder: Path) -> dict:
@@ -54,14 +61,7 @@ def update(run: Run, folder: Path, previous: Path, source: Path, original: Sampl
         data = samples(
             list((folder / "demos").glob("*.npz")), original.x.device.type, recovery=True, course=True, run=run
         )
-        for key, field in (
-            ("simulations", "rollouts"),
-            ("decisions", "decisions"),
-            ("outcomes", "outcomes"),
-            ("firsts", "first"),
-        ):
-            if data.counts[key] != counts[field]:
-                raise RuntimeError(f"Training {key} mismatch")
+        check_targets(data.counts, counts)
         print(counts, flush=True)
     with run.stage(f"{folder.name} policy and prediction update"):
         starts = select(source, folder, previous, original.x.device)
@@ -72,26 +72,52 @@ def update(run: Run, folder: Path, previous: Path, source: Path, original: Sampl
 
 
 def train(
-    run: Run, source: Path, actor: Path, frames: int, chunk: int, server: cluster.Server | None = None
+    run: Run,
+    source: Path,
+    actor: Path,
+    frames: int,
+    chunk: int,
+    server: cluster.Server | None = None,
+    *,
+    pipeline: int = 0,
+    plan: Lookahead = FULL_SEARCH,
 ) -> list[dict]:
     out = run.out
-    if frames < 1 or chunk < 1:
+    if frames < 1 or chunk < 1 or pipeline < 0:
         raise ValueError("Invalid training budget")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    baseline = checkpoint(run, actor / "policy.pt", out / "start")
-    history = [dict(round=0, frames=0, validation=baseline)]
-    with run.stage("Load original first-place demonstrations"):
-        original = samples(list((source / "demos").glob("*.npz")), device, course=True, run=run)
+    history = []
     current = actor
     for i, done in enumerate(range(0, frames, chunk), 1):
         folder = out / f"round-{i:02}"
         budget = min(chunk, frames - done)
-        if server is None or (folder / "collected.json").exists():
-            collect(run, current, folder, budget, 10000 + i, rehearse=i > 1)
+        stream = Pipeline(run, folder, budget, pipeline) if pipeline else None
+        options = dict(plan=plan, pipeline=pipeline, on_episode=stream.ready.put if stream else None)
+        if (folder / "collected.json").exists():
+            prepare(current, folder, budget, 10000 + i, i > 1, plan, pipeline)
+            work = stream.replay if stream else None
+        elif server is not None:
+            job = Round(current, folder, budget, 10000 + i, i > 1, last=done + budget == frames, **options)
+            if stream:
+                # Remote actors can collect during the initial local evaluation.
+                server.run = job
+            work = partial(server.collect, job, run)
         else:
-            server.collect(Round(current, folder, budget, 10000 + i, i > 1, last=done + budget == frames), run)
+            work = partial(collect, run, current, folder, budget, 10000 + i, rehearse=i > 1, **options)
+        if i == 1:
+            baseline = checkpoint(run, actor / "policy.pt", out / "start")
+            history.append(dict(round=0, frames=0, validation=baseline))
+            if stream:
+                confirm_policy(run, actor, history, 0)
+            with run.stage("Load original first-place demonstrations"):
+                original = samples(list((source / "demos").glob("*.npz")), device, course=True, run=run)
+        if stream and work and not (folder / "training.json").exists():
+            stats = stream.update(work, current, source, original, 700000 + i)
+        else:
+            if work and not stream:
+                work()
+            stats = update(run, folder, current, source, original, 700000 + i)
         charts.selfplay(out)
-        stats = update(run, folder, current, source, original, 700000 + i)
         dev = checkpoint(run, folder / "policy.pt", folder / "validation")
         history.append(
             dict(
@@ -124,14 +150,18 @@ def confirm(run: Run, actor: Path, history: list[dict]) -> None:
         ),
     )
     for index in dict.fromkeys((0, best["round"], final["round"])):
-        folder = run.out / f"round-{index:02}" if index else actor
-        dest = run.out / "confirmation" / f"round-{index:02}"
-        policy = folder / "policy.pt"
-        if not (dest / "results.json").exists():
-            report(run, policy, dest, confirm=True)
-        evaluation = json.loads((dest / "results.json").read_text())
-        if evaluation["policy_sha256"] != history[index]["validation"]["sha256"]:
-            raise RuntimeError("Confirmation used a different checkpoint")
+        confirm_policy(run, actor, history, index)
+
+
+def confirm_policy(run: Run, actor: Path, history: list[dict], index: int) -> None:
+    folder = run.out / f"round-{index:02}" if index else actor
+    dest = run.out / "confirmation" / f"round-{index:02}"
+    policy = folder / "policy.pt"
+    if not (dest / "results.json").exists():
+        report(run, policy, dest, confirm=True)
+    evaluation = json.loads((dest / "results.json").read_text())
+    if evaluation["policy_sha256"] != history[index]["validation"]["sha256"]:
+        raise RuntimeError("Confirmation used a different checkpoint")
 
 
 def main() -> None:
@@ -143,6 +173,13 @@ def main() -> None:
     parser.add_argument("--frames", type=int, default=100_000_000)
     parser.add_argument("--chunk", type=int, default=10_000_000)
     parser.add_argument("--listen", help="Allow self-play workers to join on this private IP")
+    parser.add_argument(
+        "--pipeline-episodes", type=int, default=0, help="Train in groups of completed episodes while collecting"
+    )
+    parser.add_argument(
+        "--search-depth", type=int, choices=(2, DEPTH), default=DEPTH, help="Decisions per MCTS rollout"
+    )
+    parser.add_argument("--deep-finals", nargs="+", default=(), help="Courses that use full depth in the final race")
     cluster.connection_args(parser)
     args = parser.parse_args()
     if args.listen:
@@ -156,7 +193,17 @@ def main() -> None:
             else nullcontext()
         )
         with service as server:
-            history = train(run, args.source, args.actor, args.frames, args.chunk, server)
+            plan = Lookahead(args.search_depth, tuple(args.deep_finals))
+            history = train(
+                run,
+                args.source,
+                args.actor,
+                args.frames,
+                args.chunk,
+                server,
+                pipeline=args.pipeline_episodes,
+                plan=plan,
+            )
         confirm(run, args.actor, history)
     finally:
         run.close()

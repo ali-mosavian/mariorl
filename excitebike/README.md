@@ -57,11 +57,11 @@ Every 16 frames MCTS tries all nine steering inputs with matched neutral continu
 
 The [native search](../vendor/fceumm-env/src/bike/tree.h) chooses and backs up moves. [Simulation](../vendor/fceumm-env/src/bike/simulation.h) advances the console. The [ledger](../vendor/fceumm-env/src/bike/ledger.h) records all 16 visits. Python supplies the policy, value estimates and random draws. Training and search share the same observation encoder and scoring rules.
 
-Within a race, the search reuses four-frame transitions only when the complete serialized FCEUmm state and controller inputs match. Each tree node keeps its own visits, score and clean history. Reusing an exact transition saves emulator calls without removing any branch targets.
+Within a race, the search reuses four-frame transitions only when the complete serialized FCEUmm state and controller inputs match. If a complete 16-frame action matched and stayed clean without reaching the finish, the live console can resume its exact final snapshot. Other actions run frame by frame. A separate rendered replay still checks every decision against live RAM. Each tree node keeps its own visits, score and clean history. Reusing an exact transition saves emulator calls without removing any branch targets.
 
 The rider sometimes tries a close alternative or takes a four-frame tilt. Both are excluded from imitation. All visits still train value, outcomes and crash risk. Only first-place races supply imitation targets. The policy and value head continue from the previous round. Each update also rehearses original teacher moves.
 
-The coordinator reuses its local `WORKERS` pool to audit races and prepare targets. It preserves filename order and balances outcomes across the whole round. On Linux, allow space in `/dev/shm` for the CPU tensors (about 6.6 GB for the measured 10M-frame round). If a worker's share is too small, the coordinator rebuilds the targets locally.
+By default the coordinator reuses its local `WORKERS` pool to audit races and prepare targets. It preserves filename order and balances outcomes across the whole round. On Linux, allow space in `/dev/shm` for the CPU tensors (about 6.6 GB for the measured 10M-frame round). If a worker's share is too small, the coordinator rebuilds the targets locally.
 
 The training Make targets disable NumPy's huge-page requests to avoid memory compaction stalls. Set `NUMPY_MADVISE_HUGEPAGE=1` to opt back in.
 
@@ -75,7 +75,7 @@ Only live race frames count toward the budget. Search, menus, result screens, re
 
 From round two, 30 starts per round use zero delay with no random override or forced tilt. A route can replace a rehearsal example only if the entire pair or uninterrupted campaign took first. Prefer more clean wins, then fewer crashes or overheats, then fewer abrupt speed drops. Reject conflicting labels at identical observations.
 
-`selfplay-100M/selfplay.png` plots search-assisted rewards. `rewards.png` tracks greedy validation on 200 starts. `round-*/by-track.csv` records repeated firsts. The separate 400-case confirmation runs after selection on the initial, selected and last policies. Rerunning the same command resumes completed episodes and rounds.
+`selfplay-100M/selfplay.png` plots search-assisted rewards. `rewards.png` tracks greedy validation on 200 starts. `round-*/by-track.csv` records repeated firsts. A separate 400-case confirmation checks the initial, selected and last policies. In pipeline mode the initial check overlaps remote collection. Rerunning the same command resumes completed episodes and rounds.
 
 ## Timing a single machine
 
@@ -104,16 +104,25 @@ mkdir -p ~/.config/mariorl
 python3 -c 'from pathlib import Path; import secrets; (Path.home()/".config/mariorl/cluster.key").open("x").write(secrets.token_hex(32))'
 ```
 
-On the training machine, use its private IPv4 address. It joins its own queue and runs the learner after collection.
+On the training machine, use its private IPv4 address. It joins its own queue and runs the learner.
 
 ```sh
 make bike-selfplay BIKE_HOST="$(tailscale ip -4)" BIKE_PLAY=build/pair BIKE_ARGS="--frames 10000000"
 ```
 
+To overlap a 10M-frame round with training, add `--pipeline-episodes 64` to `BIKE_ARGS`. Workers keep the starting policy and value head for the whole round. The learner audits completed episodes and trains on every simulated decision twice, including losses and cutoffs. It balances outcomes within each group. This changes update order and weighting. The last group keeps a winner for imitation. `order.json` records the episode order for replay and `pipeline.json` records elapsed seconds for each stage.
+
+The default search uses 16 visits with 48 frames of lookahead. This faster option keeps all 16 visits, uses 32 frames for most races and restores 48 for the A5, B3 and B5 finals.
+
+```sh
+make bike-selfplay BIKE_HOST="$(tailscale ip -4)" BIKE_PLAY=build/mixed BIKE_PGO=1 NROM_JIT=1 \
+  BIKE_ARGS="--frames 10000000 --pipeline-episodes 64 --search-depth 2 --deep-finals A5 B3 B5"
+```
+
 On each extra machine, join at any time. Set `WORKERS` to limit the number of local processes. The default uses all cores.
 
 ```sh
-make bike-join BIKE_HOST=tinytim
+make bike-join BIKE_HOST=tinytim BIKE_PGO=1 NROM_JIT=1
 ```
 
 With GCC on Linux or Apple Clang on macOS, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the core and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.
@@ -126,7 +135,7 @@ make bike-status BIKE_HOST=tinytim
 
 Workers pull new weights each round and return compressed race and branch files. The worker pool uses `MKL_CBWR=COMPATIBLE` so small differences in CPU math on Intel and AMD do not break ties differently. An unresponsive worker's assignments return to the queue after 60 seconds. Late results cannot count twice. No SSH, rank list, shared filesystem or Ray service is needed during training. Pass `--port` or `--key-file` in `BIKE_ARGS` to override port 27462 or the key path.
 
-The coordinator writes `throughput.jsonl` during collection and `distributed.json` after the last upload. Live frames per second use completed uploads and one wall clock across hosts. Emulator frames include search, menus and rendered replay. Timing starts at the first worker registration and includes checkpoint downloads. Training and evaluation are timed separately. Use the same command to resume completed rounds. An interrupted distributed round can be finished locally by omitting `BIKE_HOST` and setting `MKL_CBWR=COMPATIBLE`.
+The coordinator writes `throughput.jsonl` during collection and `distributed.json` after the last upload. Live frames per second use completed uploads and one wall clock across hosts. Emulator frames include search, menus and rendered replay. Timing starts at the first worker registration and includes checkpoint downloads. For end-to-end live FPS, divide the live budget by the wall time of the entire training command. In pipeline mode collection overlaps other stages, so adding their timings would count some work twice. Use the same command to resume completed rounds. An interrupted distributed round can be finished locally by omitting `BIKE_HOST` and setting `MKL_CBWR=COMPATIBLE`.
 
 ## Replaying crash alternatives
 

@@ -69,14 +69,28 @@ def batches(size: int, updates: int, passes: int, device: torch.device, seed: in
         yield from torch.randperm(size, generator=rnd, device=device).tensor_split(steps)
 
 
-@torch.no_grad()
-def accuracy(net: Policy, data: Samples, examples: torch.Tensor) -> float:
-    correct = torch.zeros((), device=data.x.device, dtype=torch.long)
+type Labeled = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+
+
+def labeled(data: Samples, examples: torch.Tensor) -> Iterator[Labeled]:
     for chunk in examples.split(8192):
         obs, pad, direction = chunk.unbind(dim=1)
-        throttle, steer = net(*data.inputs(obs))
+        yield *data.inputs(obs), pad, direction
+
+
+@torch.no_grad()
+def accuracy_on(net: Policy, examples: Iterator[Labeled]) -> float:
+    correct = torch.zeros((), device=net.penalty.device, dtype=torch.long)
+    total = 0
+    for x, tiles, pad, direction in examples:
+        throttle, steer = net(x, tiles)
         correct += ((throttle.argmax(1) == pad - 1) & (steer.argmax(1) == direction)).sum()
-    return float(correct / len(examples))
+        total += len(pad)
+    return float(correct / total)
+
+
+def accuracy(net: Policy, data: Samples, examples: torch.Tensor) -> float:
+    return accuracy_on(net, labeled(data, examples))
 
 
 def fit(

@@ -91,6 +91,21 @@ class Simulator {
         if (slowdown < 1) throw std::invalid_argument("Invalid slowdown threshold");
     }
 
+    bool reuse_clean(MarioSingleEnv &live, const uint8_t *pads) const {
+        if (!native) return false;
+        auto initial = live.search_state();
+        if (PyBytes_GET_SIZE(initial.ptr()) == 0 || PyBytes_AS_STRING(initial.ptr())[0]) return false;
+        StepRef last;
+        // A non-quiet segment needs the original per-frame crash, heat or finish accounting.
+        // Leave the live console untouched unless the entire input matched.
+        for (int i = 0; i < period; i += hold) {
+            last = cache.find(i ? last->state : initial, pads + i);
+            if (!last || !last->clean || last->done() || last->frames != hold) return false;
+        }
+        live.load_search_state(last->state);
+        return true;
+    }
+
     Move advance(const py::bytes &state, const uint8_t *pads) {
         Move move;
         for (int i = 0; i < period; i += hold) {

@@ -30,9 +30,9 @@ PENALTIES = np.array([penalty(i) for i in range(WIDTH)], np.float64)
 
 
 class Ledger(bike.Ledger):
-    def __init__(self) -> None:
+    def __init__(self, depth: int = DEPTH) -> None:
         n = math.ceil(LIMIT / PERIOD)
-        super().__init__(n)
+        super().__init__(n, depth)
         self.transitions = Transitions()
         self.recommended = np.zeros(n, np.uint8)
         self.policy = np.zeros(n, np.uint8)

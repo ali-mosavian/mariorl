@@ -5,20 +5,25 @@ from __future__ import annotations
 import argparse
 import hashlib
 from dataclasses import asdict
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
+
+import numpy as np
+import torch
 
 from mario_rl.runtime import Run
 from mario_rl.runtime import cores
 from mario_rl.runtime import write_json
 
 from .game import COURSES
+from .game import Action
 from .game import Race
 from .game import buttons
 from .game import finish_reward
 from .game import next_race
 from .game import rom_path
 from .game import start
+from .policy import encode
 from .policy import load
 
 HELD_OUT = (3, 5, 7, 13, 17, 21, 23, 27, 29, 31)
@@ -28,7 +33,31 @@ CONFIRM_DELAYS = (12, 15, 25, 33, 35, 37, 39, 41, 43, 45)
 CONFIRM_SHIFTS = (56, 68, 82, 96, 112, 144, 168, 190, 224, 250)
 CONFIRM_MISTAKES = tuple(range(16, 170, 17))
 
-player = cache(load)
+
+class Greedy:
+    @torch.inference_mode()
+    def __init__(self, path: Path) -> None:
+        policy = load(path)
+        self.course = policy.course is not None
+        inputs = policy.inputs(np.zeros(2048, np.uint8))
+        self.model = torch.jit.freeze(torch.jit.trace(policy, inputs, check_trace=False), optimize_numerics=False)
+        self.actions: dict[tuple[bytes, bytes], Action] = {}
+
+    @torch.inference_mode()
+    def act(self, ram: np.ndarray) -> Action:
+        x, tiles, _ = encode(ram, course=self.course)
+        key = x.tobytes(), tiles.tobytes()
+        if (action := self.actions.get(key)) is not None:
+            return action
+        throttle, steer = self.model(torch.from_numpy(x), torch.from_numpy(tiles))
+        if len(self.actions) >= 16384:
+            self.actions.clear()
+        action = int(throttle.argmax()) + 1, int(steer.argmax())
+        self.actions[key] = action
+        return action
+
+
+player = lru_cache(maxsize=1)(Greedy)
 
 
 def play(
@@ -41,7 +70,7 @@ def play(
     campaign: bool = False,
     target: str = "challenge",
 ) -> list[dict]:
-    env = start(mode, track, delay, render)
+    env = start(mode, track, delay, render, capture_rgb=False)
     policy = player(path) if path else None
     results = []
     for leg in range(6 if campaign else 2):
@@ -104,24 +133,38 @@ def test_cases(path: Path | None, delays: tuple[int, ...], render: bool = True) 
     return [(path, mode, track, d, render) for d in delays for mode, track in COURSES]
 
 
+def trials(run: Run, groups: dict[str, list[tuple]]) -> dict[str, list[list[dict]]]:
+    # The two continuous campaigns run six races each. Start them before the
+    # short cases and keep their original result order for the campaign audit.
+    order = sorted(groups, key=lambda group: group != "campaigns")
+    work = (case for group in order for case in groups[group])
+    results = iter(run.map(play, work))
+    completed = {group: [next(results) for _ in groups[group]] for group in order}
+    return {group: completed[group] for group in groups}
+
+
 def report(run: Run, path: Path, out: Path, *, confirm: bool = False) -> dict:
     delays, shifts, mistakes = (
         (CONFIRM_DELAYS, CONFIRM_SHIFTS, CONFIRM_MISTAKES) if confirm else (HELD_OUT, LARGE_SHIFTS, MISTAKES)
     )
     by_suite = {}
-    for name, cases in {
+    groups = {
         "standard": test_cases(path, (0,)),
         "delays": test_cases(path, delays),
         "large_shifts": test_cases(path, shifts),
         "tilt_challenge": [(path, m, t, 0, True, i) for i in mistakes for m, t in COURSES],
         "tilt_final": [(path, m, t, 0, True, i, False, "final") for i in mistakes for m, t in COURSES],
-    }.items():
-        with run.stage(f"{out.name} {name}"):
-            rows = [row for seq in run.map(play, cases) for row in seq]
+        "campaigns": [(path, mode, 1, 0, True, -1, True) for mode in "AB"],
+    }
+    with run.stage(f"{out.name} greedy evaluation"):
+        results = trials(run, groups)
+        campaigns = results.pop("campaigns")
+        for name, sequences in results.items():
+            rows = [row for seq in sequences for row in seq]
             totals = summary(rows)
             count = sum(row["changed"] for row in rows)
-            if name.startswith("tilt") and count != len(cases):
-                raise ValueError(f"{name} only changed {count}/{len(cases)} inputs")
+            if name.startswith("tilt") and count != len(groups[name]):
+                raise ValueError(f"{name} only changed {count}/{len(groups[name])} inputs")
             by_suite[name] = dict(
                 **totals,
                 changed=count,
@@ -132,8 +175,6 @@ def report(run: Run, path: Path, out: Path, *, confirm: bool = False) -> dict:
             )
             write_json(out / f"{name}.json", rows)
             print(name, totals, flush=True)
-    with run.stage(f"{out.name} continuous"):
-        campaigns = run.map(play, [(path, m, 1, 0, True, -1, True) for m in ("A", "B")])
         write_json(out / "campaigns.json", campaigns)
         by_suite["campaigns"] = [[row["rank"] for row in rows] for rows in campaigns]
     by_suite["policy_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()

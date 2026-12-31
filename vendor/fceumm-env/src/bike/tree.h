@@ -68,6 +68,7 @@ struct Actions {
 class Tree {
     Simulator &sim;
     Actions actions;
+    int horizon;
     std::array<Node, 1 + depth * simulations> nodes;
     int used = 1;
 
@@ -87,18 +88,19 @@ class Tree {
 
     template <class Choose> void rollout(Path &path, int pad, int opening, bool matched, Choose &choose) {
         path.nodes[0] = &root();
-        for (int j = 0; j < depth && path.leaf().outcome == Outcome::cutoff; ++j) {
+        for (int j = 0; j < horizon && path.leaf().outcome == Outcome::cutoff; ++j) {
             Node &parent = path.leaf();
             int steer = opening;
             if (j) steer = matched || !parent.count ? 0 : parent.select(choose);
             Node *child = parent.children[steer];
-            if (!child) child = &expand(parent, j ? throttle(parent.ram()) : pad, steer, depth - j);
+            if (!child) child = &expand(parent, j ? throttle(parent.ram()) : pad, steer, horizon - j);
             path.nodes[++path.length] = child;
         }
     }
 
   public:
-    Tree(Simulator &sim, Actions actions, StepRef start, bool clean) : sim(sim), actions(actions) {
+    Tree(Simulator &sim, Actions actions, StepRef start, bool clean, int horizon)
+        : sim(sim), actions(actions), horizon(horizon) {
         root().position = std::move(start);
         root().clean = clean;
     }

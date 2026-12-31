@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import fields
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -35,7 +37,7 @@ class _Tensors:
 
 
 @dataclass(frozen=True, slots=True)
-class _Partition(_Tensors):
+class Partition(_Tensors):
     outcomes: np.ndarray
     imitation_races: int
     student_runs: int
@@ -93,7 +95,7 @@ def _actions(rows: list[np.ndarray], width: int = 3) -> torch.Tensor:
     return torch.as_tensor(np.concatenate(rows), dtype=torch.long)
 
 
-def _read(paths: list[Path], recovery: bool, course: bool) -> _Partition:
+def read_partition(paths: list[Path], recovery: bool, course: bool) -> Partition:
     features = []
     experts = []
     weights_by_race = []
@@ -130,7 +132,7 @@ def _read(paths: list[Path], recovery: bool, course: bool) -> _Partition:
         offset += len(states)
     x, tiles, context = (torch.cat(t) for t in zip(*features, strict=True))
     branches, values, weights = (torch.from_numpy(np.concatenate(a)) for a in zip(*aux, strict=True))
-    return _Partition(
+    return Partition(
         x=x,
         tiles=tiles,
         context=context,
@@ -150,8 +152,8 @@ def _read(paths: list[Path], recovery: bool, course: bool) -> _Partition:
     )
 
 
-def _for_transfer(paths: list[Path], recovery: bool, course: bool, budget: int | None) -> _Partition | None:
-    part = _read(paths, recovery, course)
+def _for_transfer[T](prepare: Callable[[list[T]], Partition], group: list[T], budget: int | None) -> Partition | None:
+    part = prepare(group)
     if budget is not None and sum(getattr(part, field.name).nbytes for field in fields(_Tensors)) > budget:
         return None
     return part
@@ -172,7 +174,7 @@ def _join(parts: list[torch.Tensor], device: str) -> torch.Tensor:
     return dest
 
 
-def _merge(parts: list[_Partition], device: str, races: int) -> Samples:
+def merge_partitions(parts: list[Partition], device: str, races: int) -> Samples:
     winners = sum(p.imitation_races for p in parts)
     if not winners:
         raise ValueError("No first-place demonstrations")
@@ -184,7 +186,7 @@ def _merge(parts: list[_Partition], device: str, races: int) -> Samples:
             for rows in (part.expert, part.standard, part.branches, part.alternatives):
                 rows[:, 0] += offset
         offset += len(part.x)
-        # Balance outcomes across the entire round, including partitions with no wins.
+        # Balance outcomes over the whole training group, including partitions with no wins.
         weights = part.weights.numpy()
         weights *= decisions / (np.count_nonzero(counts) * counts[part.branches.numpy()[:, -1]])
     student_firsts = sum(p.student_firsts for p in parts)
@@ -208,7 +210,12 @@ def _merge(parts: list[_Partition], device: str, races: int) -> Samples:
 def samples(
     paths: list[Path], device: str, *, recovery: bool = False, course: bool = False, run: Run | None = None
 ) -> Samples:
-    ordered = sorted(paths, key=lambda p: p.name)
+    prepare = partial(read_partition, recovery=recovery, course=course)
+    parts = partitions(sorted(paths, key=lambda p: p.name), prepare, run)
+    return merge_partitions(parts, device, len(paths))
+
+
+def partitions[T](ordered: list[T], prepare: Callable[[list[T]], Partition], run: Run | None) -> list[Partition]:
     n = len(ordered)
     workers = min(n, run.workers) if run is not None else 1
     if not n:
@@ -222,9 +229,9 @@ def samples(
             budget = None
         # Contiguous slices and ordered results preserve the sample order used by seeded training.
         groups = (ordered[i * n // workers : (i + 1) * n // workers] for i in range(workers))
-        jobs = ((group, recovery, course, budget) for group in groups)
+        jobs = ((prepare, group, budget) for group in groups)
         parts = [part for part in run.map(_for_transfer, jobs) if part is not None]
         if len(parts) == workers:
-            return _merge(parts, device, n)
+            return parts
         del parts
-    return _merge([_read(ordered, recovery, course)], device, n)
+    return [prepare(ordered)]

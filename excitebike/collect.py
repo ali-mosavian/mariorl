@@ -7,6 +7,7 @@ import hashlib
 import json
 import random
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import wait
 from pathlib import Path
@@ -20,6 +21,8 @@ from .checkpoint import shared_actor
 from .game import COURSES
 from .game import rom_path
 from .riding import DELAYS
+from .riding import FULL_SEARCH
+from .riding import Lookahead
 from .riding import episode
 from .search import SIMULATIONS
 
@@ -81,13 +84,19 @@ def race_args(seed: int, index: int, budget: int, rehearse: bool) -> tuple[int, 
     return index, mode, track, delay, rng, budget, standard
 
 
-def prepare(model: Path, folder: Path, budget: int, seed: int, rehearse: bool) -> dict:
+def prepare(
+    model: Path, folder: Path, budget: int, seed: int, rehearse: bool, plan: Lookahead = FULL_SEARCH, pipeline: int = 0
+) -> dict:
     if budget < 1:
         raise ValueError("Frame budget must be positive")
     for group in ("demos", "branches", "episodes"):
         (folder / group).mkdir(parents=True, exist_ok=True)
     identity = {p: hashlib.sha256((model / p).read_bytes()).hexdigest() for p in WEIGHTS}
     config = dict(budget=budget, seed=seed, streams=STREAMS, actor=identity)
+    if pipeline:
+        config["pipeline_episodes"] = pipeline
+    if plan != FULL_SEARCH:
+        config["search"] = dict(depth=plan.depth, deep_finals=list(plan.deep_finals))
     if rehearse:
         config["rehearsal_starts"] = 3 * len(COURSES)
     file = folder / "collection.json"
@@ -100,8 +109,19 @@ def prepare(model: Path, folder: Path, budget: int, seed: int, rehearse: bool) -
     return config
 
 
-def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehearse: bool = False) -> dict:
-    prepare(model, folder, budget, seed, rehearse)
+def collect(
+    run: Run,
+    model: Path,
+    folder: Path,
+    budget: int,
+    seed: int,
+    *,
+    rehearse: bool = False,
+    plan: Lookahead = FULL_SEARCH,
+    pipeline: int = 0,
+    on_episode: Callable[[list[dict]], None] | None = None,
+) -> dict:
+    prepare(model, folder, budget, seed, rehearse, plan, pipeline)
     if (folder / "collected.json").exists():
         return json.loads((folder / "collected.json").read_text())
     started = run.elapsed
@@ -117,6 +137,8 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
             raise RuntimeError(f"Bad frame accounting for episode {key}")
         remaining[stream] -= used
         records[key] = rows
+        if on_episode is not None:
+            on_episode(rows)
 
     def submit(stream: int, turn: int) -> None:
         while remaining[stream]:
@@ -128,7 +150,7 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
                     add(stream, turn, rows)
                     turn += 1
                     continue
-            future = run.submit(episode, checkpoint, folder, *race_args(seed, key, remaining[stream], rehearse))
+            future = run.submit(episode, checkpoint, folder, *race_args(seed, key, remaining[stream], rehearse), plan)
             pending[future] = stream, turn, file
             break
 
@@ -153,6 +175,8 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
         )
         if not pending:
             write_json(folder / "races.json", rows)
+            if on_episode is not None:
+                write_json(folder / "order.json", list(records))
             write_json(folder / "collected.json", stats)
         run.log()
         return stats

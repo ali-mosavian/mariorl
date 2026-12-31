@@ -24,14 +24,15 @@ DEPTH = native.bike.depth
 
 
 class Continuation(torch.nn.Module):
-    def __init__(self, policy: Policy, prediction: Prediction) -> None:
+    def __init__(self, policy: Policy, prediction: Prediction, depth: int = DEPTH) -> None:
         super().__init__()
         self.policy = policy
+        self.depth = depth
         self.value = prediction.value
 
     def forward(self, x: torch.Tensor, road: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
         features = self.policy.features(x, road)
-        horizon = torch.full((context.shape[0], 1), DEPTH / HORIZON)
+        horizon = torch.full((context.shape[0], 1), self.depth / HORIZON)
         inputs = torch.cat((features, context, horizon), dim=1)
         return self.value(inputs).flatten().clamp(-1, 1 + CLEAN_BONUS)
 
@@ -43,6 +44,7 @@ class Actor:
     continuation: torch.nn.Module
     opening: torch.nn.Module
     single: Single | None = None
+    depth: int = DEPTH
     cache: dict[tuple[bytes, ...], float] = field(default_factory=dict, compare=False, repr=False)
 
     def inputs(self, ram: np.ndarray) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -79,10 +81,10 @@ class Actor:
         return [value]
 
 
-@lru_cache(maxsize=1)
-def actor(source: ActorSource) -> Actor:
+@lru_cache(maxsize=2)
+def actor(source: ActorSource, depth: int = DEPTH) -> Actor:
     net, head, packed = read_actor(source)
-    module = Continuation(net, head).eval()
+    module = Continuation(net, head, depth).eval()
     example_ram = np.zeros((1, 2048), np.uint8)
     example = tuple(map(torch.from_numpy, encode(example_ram, course=net.course is not None)))
     with torch.inference_mode():
@@ -93,5 +95,6 @@ def actor(source: ActorSource) -> Actor:
             head,
             torch.jit.freeze(graph, optimize_numerics=False),
             torch.jit.freeze(opening, optimize_numerics=False),
-            compatible(net, head, DEPTH / HORIZON, packed),
+            compatible(net, head, depth / HORIZON, packed),
+            depth,
         )
