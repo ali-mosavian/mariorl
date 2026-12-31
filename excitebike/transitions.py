@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 
 import numpy as np
+from mario_single_env import bike
 
 from .branches import Outcome
 from .branches import resolve
@@ -16,10 +16,8 @@ from .game import Pace
 from .game import buttons
 from .game import velocity
 from .search import End
+from .search import penalty
 from .search import play_inputs
-from .search import score_move
-
-HOLD = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +33,7 @@ class Segment:
 def run_segment(sim: Game, state: bytes, controls: bytes) -> Segment:
     if state[0] == 0:
         snapshot, ram, frames, clean, drops = sim.bike_segment(state, controls, SLOWDOWN)
-        rank = resolve(sim, End.FINISH)[1] if snapshot is None else 0
+        rank = finish_rank(sim) if snapshot is None else 0
         return Segment(snapshot, ram, frames, clean, drops, rank)
     sim.load_state(np.frombuffer(state, np.uint8))
     ram = sim.ram_buffer()
@@ -43,33 +41,29 @@ def run_segment(sim: Game, state: bytes, controls: bytes) -> Segment:
     frames = play_inputs(sim, ram, controls, pace)
     if ram[0x52]:
         last = ram.copy()
-        _, rank = resolve(sim, End.FINISH)
+        rank = finish_rank(sim)
         return Segment(None, last, frames, pace.clean, pace.drops, rank)
     return Segment(sim.save_state().tobytes(), ram.copy(), frames, pace.clean, pace.drops, 0)
 
 
+def finish_rank(sim: Game) -> int:
+    return resolve(sim, End.FINISH)[1]
+
+
 class Transitions:
     def __init__(self) -> None:
-        # Keep a few decisions per race. RAM alone omits beam, CPU and input state.
-        self.step = lru_cache(maxsize=384)(run_segment)
+        self.sim: Game | None = None
+
+    def native(self, sim: Game) -> bike.Simulator:
+        if self.sim is not sim:
+            self.segments = bike.Simulator(sim, SLOWDOWN, finish_rank, run_segment)
+            self.sim = sim
+        return self.segments
 
     def advance(
         self, sim: Game, state: bytes, action: Action, remaining: int, scroll: int
     ) -> tuple[Segment, float, Outcome, bool]:
-        inputs = buttons(action)
-        clean = True
-        drops = 0
-        for offset in range(0, len(inputs), HOLD):
-            end = self.step(sim, state, inputs[offset : offset + HOLD])
-            clean &= end.clean
-            drops += end.drops
-            if end.state is None:
-                break
-            state = end.state
-        # Intermediate crashes affect pace, but only the end of the move cuts off a rollout.
-        gain, kind = score_move(end.ram, action, remaining, scroll, offset + end.frames)
-        if kind == End.FINISH:
-            outcome = Outcome.FIRST if end.rank == 1 else Outcome.LOWER
-        else:
-            outcome = Outcome(kind.value)
-        return end, gain - 4 * drops, outcome, clean
+        last, rank, gain, end, clean = self.native(sim).play(
+            state, buttons(action), penalty(action[1]), remaining, scroll
+        )
+        return Segment(*last, rank), gain, Outcome(end), clean

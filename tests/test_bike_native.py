@@ -1,5 +1,6 @@
 """Compare native search against ordinary FCS saves and the training encoder on actual races."""
 
+import hashlib
 import json
 import os
 import random
@@ -11,6 +12,8 @@ import pytest
 import torch
 
 from excitebike.benchmark import measure
+from excitebike.checkpoint import MappedActor
+from excitebike.checkpoint import shared_actor
 from excitebike.game import CLEAN_BONUS
 from excitebike.game import SLOWDOWN
 from excitebike.game import Game
@@ -81,11 +84,23 @@ def observations() -> np.ndarray:
 @pytest.mark.parametrize("course", [True, False])
 def test_native_rider_traffic_road_and_clock_match_the_training_encoder(course: bool) -> None:
     ram = observations()
-    expected = (*observe(ram, course=course), race_context(ram))
-    for raw, tensor in zip(native.bike_inputs(ram, course), expected, strict=True):
-        assert raw.shape == tuple(tensor.shape)
-        assert raw.dtype == tensor.numpy().dtype
+    # Captured with the original NumPy training encoder on this B5 replay.
+    rider = (
+        "32b89c2c9d5895bbbe08c6e11cdcd67c0ffe968b56b049891d1ea0a8d93bbd73"
+        if course
+        else "15554f2e94c47eaedd95f4013f74a16a173a03fbe6e2afec314643d6135b0cef"
+    )
+    expected = (
+        ((96, 76 + course), np.float32, rider),
+        ((96, 3, 24), np.int64, "6757463812c61bd0b7782832ac528e2e1dd1e24e52359e34d2182e02454575ee"),
+        ((96, 6), np.float32, "744dff9fe563ec234c2bfa90732c16fa74394d03a520de2153351d48f9ba2cab"),
+    )
+    training = (*observe(ram, course=course), race_context(ram))
+    for raw, tensor, (shape, dtype, digest) in zip(native.bike_inputs(ram, course), training, expected, strict=True):
+        assert raw.shape == tuple(tensor.shape) == shape
+        assert raw.dtype == tensor.numpy().dtype == dtype
         assert raw.tobytes() == tensor.numpy().tobytes()
+        assert hashlib.sha256(raw.tobytes()).hexdigest() == digest
 
 
 @pytest.mark.skipif(not os.getenv("EXCITEBIKE_ACTOR"), reason="requires the search actor")
@@ -113,3 +128,42 @@ def test_benchmark_excludes_simulated_frames_and_refuses_a_previously_collected_
     assert result["simulations"] == 16
     with pytest.raises(FileExistsError):
         measure(out, actor_path, frames=1, workers=1, seed=10001)
+
+
+@pytest.mark.skipif(not os.getenv("EXCITEBIKE_ACTOR"), reason="requires the search actor")
+@torch.inference_mode()
+def test_worker_weight_alignment_does_not_change_the_search_or_advance_the_learners_rng() -> None:
+    source = Path(os.environ["EXCITEBIKE_ACTOR"])
+    plain = actor(source)
+    states = observations()
+    rng = torch.get_rng_state()
+    with shared_actor(source) as checkpoint:
+        assert torch.equal(rng, torch.get_rng_state())
+        actor.cache_clear()
+        mapped = actor(checkpoint)
+        for state in states:
+            ram = state[None]
+            expected = plain.continuation(*plain.inputs(ram)).item()
+            assert mapped.batch(ram) == [expected]
+        for batch in (states[:9], states[-3:]):
+            assert mapped.batch(batch) == plain.batch(batch)
+            pad, steering = mapped.prior(batch[0])
+            ref_pad, ref_steering = plain.prior(batch[0])
+            assert pad == ref_pad
+            np.testing.assert_array_equal(steering, ref_steering)
+    if isinstance(checkpoint, MappedActor):
+        assert not checkpoint.path.exists()
+
+
+@pytest.mark.skipif(not hasattr(native, "Matvec"), reason="requires packed CPU inference")
+def test_packed_inference_rejects_mismatched_matrix_and_result_sizes() -> None:
+    block = native.Matvec.block
+    weights = np.zeros((1, 5, block), np.float32)
+    bias = np.zeros(block, np.float32)
+    with pytest.raises(ValueError):
+        native.Matvec(weights[:, :, :1].copy(), bias)
+    layer = native.Matvec(weights, bias)
+    with pytest.raises(ValueError):
+        layer.run(np.zeros(4, np.float32), bias)
+    with pytest.raises(ValueError):
+        layer.run(np.zeros(5, np.float32), bias[1:])

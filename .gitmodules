@@ -1,4 +1,4 @@
 [submodule "vendor/libretro-fceumm"]
 	path = vendor/libretro-fceumm
 	url = https://github.com/ali-mosavian/libretro-fceumm.git
-	branch = spike/nrom-dynrec
+	branch = perf/nrom-jit-throughput

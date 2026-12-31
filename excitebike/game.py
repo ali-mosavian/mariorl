@@ -10,10 +10,11 @@ from pathlib import Path
 
 import numpy as np
 from mario_single_env import MarioSingleEnv as Game
+from mario_single_env import bike
 
 SHA256 = "372654d4c62d214d92200288611ff176ae1727949c6f012e2fc95bf2452a33d7"
 COURSES = tuple((mode, track) for mode in ("A", "B") for track in range(1, 6))
-PERIOD = 16
+PERIOD = bike.period
 LIMIT = 12_000
 CLEAN_BONUS = 0.25
 # Speed is 8.8 fixed point. Air drag tops out at 60 ticks, mud took at least 103 in the standard races.

@@ -55,6 +55,8 @@ The recovery run trains a new network from the same seed on the combined data. I
 
 Every 16 frames MCTS tries all nine steering inputs with matched neutral continuations. Seven more simulations use the policy prior, exploration noise and alternative follow-up moves. Each simulation restores FCEUmm snapshots, looks ahead up to 48 frames and uses the learned value for live leaves. A finish uses the NES results screen. The value head trains against observed outcomes and progress.
 
+The [native search](../vendor/fceumm-env/src/bike/tree.h) chooses and backs up moves. [Simulation](../vendor/fceumm-env/src/bike/simulation.h) advances the console. The [ledger](../vendor/fceumm-env/src/bike/ledger.h) records all 16 visits. Python supplies the policy, value estimates and random draws. Training and search share the same observation encoder and scoring rules.
+
 Within a race, the search reuses four-frame transitions only when the complete serialized FCEUmm state and controller inputs match. Each tree node keeps its own visits, score and clean history. Reusing an exact transition saves emulator calls without removing any branch targets.
 
 The rider sometimes tries a close alternative or takes a four-frame tilt. Both are excluded from imitation. All visits still train value, outcomes and crash risk. Only first-place races supply imitation targets. The policy and value head continue from the previous round. Each update also rehearses original teacher moves.
@@ -81,6 +83,8 @@ make bike-benchmark BIKE_MODEL=build/excitebike/recovery BIKE_BENCH=build/bench-
 Choose a new `BIKE_BENCH` for each trial. The timer includes collector startup, saving and worker shutdown. Compilation, the independent audit and plotting happen outside the timer. `throughput.json` reports live frames per wall second and a SHA-256 over all race and branch archives in race order. `selfplay.png` plots rewards and firsts when races finish. The round directory holds the raw data and `by-track.csv`.
 
 On Linux x86-64, `NROM_JIT=1` enables the optional FCEUmm recompiler for supported NROM cartridges. Other mappers keep the interpreter. Omit both build switches for a portable build. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
+
+With `MKL_CBWR=COMPATIBLE`, MKL workers on one host share the round's weights through a temporary memory map. Each worker owns its emulator, search cache and model scratch space. On AVX-512 builds, each worker checks single-row matrix products against PyTorch before enabling the packed kernel. Other backends keep ordinary PyTorch inference. The benchmark sets the MKL mode before launching the collector.
 
 ## Joining a training run
 

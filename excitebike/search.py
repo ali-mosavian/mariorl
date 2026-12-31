@@ -6,27 +6,19 @@ import math
 import random
 from dataclasses import dataclass
 from dataclasses import field
-from enum import IntEnum
 
 import numpy as np
+from mario_single_env import bike
+from mario_single_env.bike import End
 
-from .game import PERIOD
 from .game import STEERING
 from .game import Action
 from .game import Game
 from .game import Pace
 from .game import buttons
-from .game import velocity
 
 HORIZON = 5
-SIMULATIONS = 16
-
-
-class End(IntEnum):
-    LIVE = 0
-    CRASH = 1
-    OVERHEAT = 2
-    FINISH = 3
+SIMULATIONS = bike.simulations
 
 
 @dataclass(slots=True)
@@ -41,7 +33,7 @@ class Node:
     best: float = -math.inf
 
     def select(self) -> Node:
-        explore = 18 * math.sqrt(math.log(self.visits))
+        explore = bike.exploration * math.sqrt(math.log(self.visits))
         return max(self.children, key=lambda n: n.total / n.visits + explore / math.sqrt(n.visits))
 
 
@@ -53,13 +45,12 @@ class Branch:
     end: End
 
 
-def speed(r: np.ndarray) -> float:
-    return velocity(r) / 256
+def score_leaf(reward: float, ram: np.ndarray, end: End) -> float:
+    return bike.score(reward, ram, end == End.FINISH)
 
 
 def throttle(r: np.ndarray) -> int:
-    heat = int(r[0x3B6])
-    return 2 if not r[0xB0] and heat < 30 and (heat < 25 or speed(r) < 3) else 1
+    return bike.throttle(r)
 
 
 def advance(env: Game, r: np.ndarray, action: Action, remaining: int, pace: Pace | None = None) -> tuple[float, End]:
@@ -78,18 +69,14 @@ def play_inputs(env: Game, r: np.ndarray, inputs: bytes, pace: Pace | None) -> i
     return len(inputs)
 
 
+def penalty(steer: int) -> float:
+    direction, duration = STEERING[steer]
+    return 6 + duration * 0.1 if direction else 0.0
+
+
 def score_move(r: np.ndarray, action: Action, remaining: int, scroll: int, frames: int) -> tuple[float, End]:
-    direction, duration = STEERING[action[1]]
-    penalty = 6 + duration * 0.1 if direction else 0
-    if r[0x52]:
-        # Value time saved through the rest of the common horizon.
-        return ((int(r[0x12]) - scroll) & 255) + (remaining * PERIOD - frames) * 3.25 - penalty, End.FINISH
-    gain = ((int(r[0x12]) - scroll) & 255) - penalty
-    if r[0x98] or r[0x9C]:
-        return gain - 110, End.CRASH
-    if r[0x3E0]:
-        return gain - 110, End.OVERHEAT
-    return gain, End.LIVE
+    gain, end = bike.score_move(r, penalty(action[1]), remaining, scroll, frames)
+    return gain, End(end)
 
 
 def search(env: Game, rng: random.Random, simulations: int = SIMULATIONS) -> tuple[Action, list[Branch]]:
@@ -125,7 +112,7 @@ def search(env: Game, rng: random.Random, simulations: int = SIMULATIONS) -> tup
                 gain, end = advance(env, r, action, HORIZON - len(path))
                 path = (*path, action)
                 reward += gain
-            score = reward + 23 * (3.25 if end == End.FINISH else speed(r))
+            score = score_leaf(reward, r, end)
             branches.append(Branch(path, len(node.path), score, end))
             for parent in visited:
                 parent.visits += 1

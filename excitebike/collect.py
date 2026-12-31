@@ -15,6 +15,8 @@ from mario_rl.runtime import Run
 from mario_rl.runtime import cores
 from mario_rl.runtime import write_json
 
+from .checkpoint import WEIGHTS
+from .checkpoint import shared_actor
 from .game import COURSES
 from .game import rom_path
 from .riding import DELAYS
@@ -84,7 +86,7 @@ def prepare(model: Path, folder: Path, budget: int, seed: int, rehearse: bool) -
         raise ValueError("Frame budget must be positive")
     for group in ("demos", "branches", "episodes"):
         (folder / group).mkdir(parents=True, exist_ok=True)
-    identity = {p: hashlib.sha256((model / p).read_bytes()).hexdigest() for p in ("policy.pt", "prediction.pt")}
+    identity = {p: hashlib.sha256((model / p).read_bytes()).hexdigest() for p in WEIGHTS}
     config = dict(budget=budget, seed=seed, streams=STREAMS, actor=identity)
     if rehearse:
         config["rehearsal_starts"] = 3 * len(COURSES)
@@ -126,7 +128,7 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
                     add(stream, turn, rows)
                     turn += 1
                     continue
-            future = run.submit(episode, model, folder, *race_args(seed, key, remaining[stream], rehearse))
+            future = run.submit(episode, checkpoint, folder, *race_args(seed, key, remaining[stream], rehearse))
             pending[future] = stream, turn, file
             break
 
@@ -155,7 +157,7 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
         run.log()
         return stats
 
-    with run.stage(f"{folder.name} self-play"):
+    with run.stage(f"{folder.name} self-play"), shared_actor(model) as checkpoint:
         for i in range(STREAMS):
             submit(i, 0)
         logged = 0

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .branches import Outcome
+from .checkpoint import ActorSource
 from .evaluate import CONFIRM_DELAYS
 from .evaluate import CONFIRM_MISTAKES
 from .evaluate import CONFIRM_SHIFTS
@@ -138,7 +139,7 @@ def legs(track: int, rehearse: bool) -> int:
 
 
 def episode(
-    model: Path,
+    model: ActorSource,
     folder: Path,
     index: int,
     mode: str,

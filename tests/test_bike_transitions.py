@@ -93,3 +93,24 @@ def test_cached_segments_match_uninterrupted_moves_across_turns_and_horizons(mod
                 sim.step_raw(pad)
                 np.testing.assert_array_equal(reference.ram_buffer(), sim.ram_buffer())
         race.play(buttons((2, turn)))
+
+
+def test_native_and_full_snapshot_search_keep_every_visit_value_and_exploration_draw() -> None:
+    live = start("B", 4, 11)
+    race = Race(live)
+    model = actor(Path(os.environ["EXCITEBIKE_ACTOR"]))
+    native, reference = Game(rom_path()), CountPrefixes()
+    a, b = Ledger(), Ledger()
+    rng_a, rng_b = random.Random(44), random.Random(44)
+    for i in range(12):
+        reference.prefixes.clear()
+        expected = decide(live, reference, model, rng_b, b, i, clean=race.clean)
+        assert decide(live, native, model, rng_a, a, i, clean=race.clean) == expected
+        assert rng_a.getstate() == rng_b.getstate()
+        assert a.size == b.size
+        for name in ("trace", "indices", "values", "outcomes", "ranks", "visits", "recommended", "policy"):
+            np.testing.assert_array_equal(getattr(a, name)[i], getattr(b, name)[i], err_msg=name)
+        race.play(buttons(expected[0]))
+    np.testing.assert_array_equal(a.states[: a.size], b.states[: b.size])
+    with pytest.raises(ValueError, match="fresh MCTS record"):
+        decide(live, native, model, rng_a, a, 0, clean=race.clean)

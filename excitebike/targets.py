@@ -7,12 +7,13 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from mario_single_env import bike
 
 from .branches import Outcome
 from .game import CLEAN_BONUS
 from .game import PERIOD
 from .game import STEERING
-from .policy import observe
+from .policy import encode
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +42,7 @@ def labels(
     action = trace["inputs"][row, sim, step]
     end = outcomes[row, sim]
     remaining = indices.shape[-1] - step
-    targets = values[row, sim, step] / ((remaining * PERIOD + 23) * 3.25)
+    targets = values[row, sim, step] / ((remaining * PERIOD + bike.coast) * bike.finish_speed)
     targets = np.where(end == Outcome.CUTOFF, targets, np.where(end == Outcome.FIRST, 1.0, -1.0))
     if "clean_first" in trace.dtype.names:
         if np.any(trace["clean_first"] & (outcomes != Outcome.FIRST)):
@@ -63,9 +64,7 @@ def unsafe_actions(roots: np.ndarray, trace: np.ndarray, outcomes: np.ndarray, *
 
 
 def race_context(states: np.ndarray) -> torch.Tensor:
-    # Clock and lap progress are for the value and outcome predictions only.
-    scale = np.array([4, 1, 2, 1, 2, 60], np.float32)
-    return torch.from_numpy(states[:, [0x43, 0x46, 0x57, 0x3BC, 0x68, 0x69]].astype(np.float32) / scale)
+    return torch.from_numpy(encode(states)[2])
 
 
 def samples(paths: list[Path], device: str, *, recovery: bool = False, course: bool = False) -> Samples:
@@ -100,8 +99,8 @@ def samples(paths: list[Path], device: str, *, recovery: bool = False, course: b
             if recovery:
                 alternatives.append(unsafe_actions(roots + offset, trace, outcomes))
             aux.append(labels(indices, trace, outcomes, b["values"], offset))
-        x, tiles = observe(states, course=course)
-        features.append((x, tiles.byte(), race_context(states)))
+        x, tiles, context = map(torch.from_numpy, encode(states, course=course))
+        features.append((x, tiles.byte(), context))
         offset += len(states)
     if not experts:
         raise ValueError("No first-place demonstrations")

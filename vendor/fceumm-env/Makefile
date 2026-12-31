@@ -5,7 +5,7 @@ PYTHON_INCLUDE := $(shell $(PYTHON_CMD) -c 'import sysconfig; print(sysconfig.ge
 EXT_SUFFIX := $(shell $(PYTHON_CMD) -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
 
 COMMON_FLAGS := -O3 -march=native -pipe -fPIC -Wall -Wextra -Wno-unused-parameter
-CXXFLAGS := -std=c++17 $(COMMON_FLAGS) -MMD -MP
+CXXFLAGS := -std=c++17 $(COMMON_FLAGS) -fvisibility=hidden -ffp-contract=off -MMD -MP
 CFLAGS := -D_DEFAULT_SOURCE -std=c11 $(COMMON_FLAGS) -MMD -MP -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-variable
 PY_INCLUDES := -I$(PYBIND11_INCLUDE) -I$(PYTHON_INCLUDE)
 
@@ -34,6 +34,7 @@ ALL_C_SOURCES := $(filter-out $(CORE_DIR)/drivers/libretro/libretro.c $(CORE_DIR
 # Build object files in build/core/ to avoid collisions
 CORE_OBJS := $(patsubst %.c,$(BUILD_DIR)/core/%.o,$(notdir $(ALL_C_SOURCES)))
 SINGLE_MARIO_CPP_OBJS := \
+	$(BUILD_DIR)/bike.o \
 	$(BUILD_DIR)/fceumm_interface.o \
 	$(BUILD_DIR)/mario_single_env.o \
 	$(BUILD_DIR)/mario_single_env_py.o
@@ -64,13 +65,7 @@ $(BUILD_DIR) $(BUILD_DIR)/core:
 $(SINGLE_MARIO_TARGET): $(SINGLE_MARIO_CPP_OBJS) $(CORE_OBJS)
 	$(CXX) $(CXXFLAGS) -shared $(LDFLAGS_EXTRA) -o $@ $^
 
-$(BUILD_DIR)/fceumm_interface.o: $(SRC_DIR)/fceumm_interface.cpp $(SRC_DIR)/fceumm_interface.h
-	$(CXX) $(CXXFLAGS) $(PY_INCLUDES) $(CORE_INCLUDES) $(CORE_DEFINES) -c $< -o $@
-
-$(BUILD_DIR)/mario_single_env.o: $(SRC_DIR)/mario_single_env.cpp $(SRC_DIR)/mario_single_env.h $(SRC_DIR)/mario_game.h $(SRC_DIR)/fceumm_interface.h
-	$(CXX) $(CXXFLAGS) $(PY_INCLUDES) $(CORE_INCLUDES) $(CORE_DEFINES) -c $< -o $@
-
-$(BUILD_DIR)/mario_single_env_py.o: $(SRC_DIR)/mario_single_env_py.cpp $(SRC_DIR)/bike_inputs.h $(SRC_DIR)/mario_single_env.h
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.cpp
 	$(CXX) $(CXXFLAGS) $(PY_INCLUDES) $(CORE_INCLUDES) $(CORE_DEFINES) -c $< -o $@
 
 $(BUILD_DIR)/core/%.o: %.c

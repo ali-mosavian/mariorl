@@ -19,7 +19,8 @@ public:
 
     bool nrom_jit_active() const;
     py::bytes search_state();
-    py::tuple bike_segment(const py::bytes &state, const py::bytes &pads, int slowdown);
+    void load_search_state(const py::bytes &snapshot);
+    const uint8_t *ram_data() const { return game_->ram; }
     py::array_t<uint8_t> ram_buffer();
     py::array_t<uint8_t> screen_buffer();
     py::array_t<uint8_t> save_state();

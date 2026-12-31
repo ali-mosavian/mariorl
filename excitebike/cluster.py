@@ -22,6 +22,9 @@ from threading import Thread
 from mario_rl.runtime import Run
 from mario_rl.runtime import cores
 
+from .checkpoint import WEIGHTS
+from .checkpoint import ActorSource
+from .checkpoint import shared_actor
 from .coordinator import PARTS
 from .coordinator import Round
 from .game import rom_path
@@ -31,7 +34,6 @@ from .remote import connection_args
 from .riding import episode
 
 MAX_MESSAGE = 64 * 1024 * 1024
-WEIGHTS = ("policy.pt", "prediction.pt")
 
 
 class Request(BaseHTTPRequestHandler):
@@ -84,8 +86,8 @@ class Server(HTTPServer):
                 return run.poll(**fields)
             case "/submit" if run:
                 return run.submit(**fields, data=data)
-            case "/policy.pt" | "/prediction.pt" if run:
-                return run.weights[path[1:]]
+            case _ if run and path.removeprefix("/") in WEIGHTS:
+                return run.weights[path.removeprefix("/")]
             case _:
                 raise ValueError("Invalid request")
 
@@ -136,6 +138,12 @@ class Client(Endpoint):
                 raise ValueError(f"Different weights for {name}")
             (folder / name).write_bytes(weights)
         print(f"Joined {self.address[0]} with {run.workers} workers, verified both checkpoints", flush=True)
+        with shared_actor(folder) as checkpoint:
+            return self._poll(run, folder, checkpoint, owner, cpu, native, rendered)
+
+    def _poll(
+        self, run: Run, folder: Path, checkpoint: ActorSource, owner: str, cpu: float, native: int, rendered: int
+    ) -> bool:
         pending = {}
         accepted = frames = 0
         while True:
@@ -162,7 +170,7 @@ class Client(Endpoint):
                 dest = folder / ticket
                 for part in PARTS:
                     (dest / part).mkdir(parents=True)
-                pending[run.submit(episode, folder, dest, *args)] = ticket
+                pending[run.submit(episode, checkpoint, dest, *args)] = ticket
             if not pending:
                 time.sleep(1)
                 continue

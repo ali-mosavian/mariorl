@@ -6,123 +6,26 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from mario_single_env import bike
+from mario_single_env import bike_inputs
 from torch import nn
 
 from .game import STEERING
 from .game import Action
 
-OFFSETS = np.arange(-1, 23)
-ROWS = np.array([-1, 0, 1])
-RIDER = 37
-RIVAL = 13
+RIDER = bike.rider_features
+RIVAL = bike.rival_features
 WINDOW = 3
 LATENT = 192
 
 
-def traffic(r: np.ndarray) -> np.ndarray:
-    def bike(i: int) -> np.ndarray:
-        return r[:, i : i + 4].astype(np.float32)
-
-    def relative(v: np.ndarray) -> np.ndarray:
-        return v[:, 1:] - v[:, :1]
-
-    dx = relative(bike(0x80))
-    dy = relative(bike(0x8C))
-    lane = bike(0x70)
-    same = (relative(lane) == 0) & (lane[:, 1:] != 0)
-    dv = relative(bike(0x94) + bike(0x90) / 256)
-    db = relative(bike(0xB8))
-    active = (bike(0xA8)[:, 1:] > 0) & (bike(0x84)[:, 1:] % 2 == 1) & (dx > -24) & (dx < 128)
-    order = np.argsort(np.where(active, np.abs(dx) + np.abs(db), 512), axis=1)
-    f = np.stack(
-        [
-            active,
-            same,
-            dx / 48,
-            dy / 32,
-            db / 15,
-            dv / 2,
-            bike(0xB0)[:, 1:] / 2,
-            bike(0xDC)[:, 1:].astype(np.int8),
-            bike(0x98)[:, 1:] > 0,
-            1 / (1 + abs(dx) / 16),
-            1 / (1 + abs(dy) / 16),
-            1 / (1 + abs(db) / 8),
-            np.sign(dx) * dv / 2,
-        ],
-        axis=-1,
-    ).astype(np.float32)
-    f *= active[:, :, None]
-    return np.take_along_axis(f, order[:, :, None], axis=1).reshape(len(r), -1)
+def encode(ram: np.ndarray, *, course: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    return bike_inputs(np.ascontiguousarray(ram.reshape(-1, 2048)), course)
 
 
 def observe(ram: np.ndarray, *, course: bool = False) -> tuple[torch.Tensor, torch.Tensor]:
-    r = ram.reshape(-1, 2048)
-
-    def h(k: int) -> np.ndarray:
-        return r[:, k].astype(np.float32)
-
-    pitch = h(0xAC)
-    air = h(0xB0) > 0
-    ramp = h(0x58)
-    level = (h(0xBC) + 128) % 256 - 128
-    alt = h(0x3F1) - h(0x8C) - h(0xB8)
-    # The game stores launch velocity and accumulated gravity in separate byte pairs.
-    v = h(0x384) - h(0x37C) + (h(0x380) - h(0x378)) / 256
-    speed = h(0x94) + h(0x90) / 256
-    x = np.stack(
-        [
-            h(0x94) - 3,
-            (h(0x3B6) - 23) / 6,
-            air,
-            (pitch - 6) / 2,
-            (h(0x368) - 6) / 3,
-            (h(0x368) - pitch) / 4,
-            h(0x26) / 5,
-            h(0x2A) / 5,
-            h(0x388) / 3,
-            h(0x374) / 6,
-            (speed - 3) * 2,
-            h(0x64) / 8,
-            h(0x394) / 256,
-            air * v / 3,
-            (alt - level) / 24,
-            alt / 36,
-            level / 24,
-            h(0x364),
-            h(0xD4) / 4,
-            h(0xC4) / 20,
-            ramp / 16,
-            (ramp > 0) * h(0xC8) / 64,
-            h(0xCC) / 6,
-            h(0x36C) / 2,
-            h(0xA4) / 3,
-            h(0xB8) / 32,
-            (h(0x12) % 8) / 8,
-            h(0xDC).astype(np.int8),
-            h(0x9C) / 5,
-            h(0x98) > 0,
-            h(0x4C) / 4,
-            h(0x6C) / 128,
-            h(0xE4) / 48,
-            h(0x3F2),
-            h(0x46),
-            (h(0x41) == 5),
-            (h(0x3F) // 16) % 2,
-        ],
-        axis=1,
-    ).astype(np.float32)
-    x = np.concatenate((x, traffic(r)), axis=1)
-    # The track is a 64-column ring. Read the visible stretch relative to the rider.
-    lane = (r[:, 0x360, None] + ROWS).clip(0, 5)
-    column = (r[:, 0xE0, None] + OFFSETS) % 64
-    road = r[np.arange(len(r))[:, None, None], 0x400 + 64 * lane[:, :, None] + column[:, None, :]]
-    # Three shades of flat dirt share the same physics.
-    road[(road >= 0x3B) & (road <= 0x3D)] = 0x3B
-    x = x.clip(-3, 3)
-    if course:
-        x = np.column_stack((x, r[:, 0x43]))
-    return torch.from_numpy(x), torch.from_numpy(road.astype(np.int64))
+    x, road, _ = encode(ram, course=course)
+    return torch.from_numpy(x), torch.from_numpy(road)
 
 
 class Policy(nn.Module):
@@ -135,7 +38,7 @@ class Policy(nn.Module):
         self.width = RIDER + RIVAL * (1 if contact else 3)
         self.windows = WINDOW if contact else 2
         self.ride = nn.Sequential(nn.Linear(self.width, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU())
-        self.road = nn.Sequential(nn.Flatten(), nn.Linear(ROWS.size * OFFSETS.size * 6, 192), nn.SiLU())
+        self.road = nn.Sequential(nn.Flatten(), nn.Linear(bike.road_cells * self.tiles.embedding_dim, 192), nn.SiLU())
         self.trunk = nn.Sequential(nn.Linear(320, 384), nn.SiLU(), nn.Linear(384, LATENT), nn.SiLU())
         self.steer = nn.Linear(LATENT, len(STEERING))
         self.risk = nn.Sequential(
@@ -202,11 +105,14 @@ class Policy(nn.Module):
 
 
 def load(path: Path) -> Policy:
-    state = torch.load(path, weights_only=True, map_location="cpu")
+    return from_weights(torch.load(path, weights_only=True, map_location="cpu"))
+
+
+def from_weights(state: dict[str, torch.Tensor], *, assign: bool = False) -> Policy:
     net = Policy(contact="contact.0.weight" in state)
     # The first risk-trained checkpoint had a fixed coefficient.
     state.setdefault("penalty", net.penalty)
     if "course.weight" in state:
         net.enable_course()
-    net.load_state_dict(state)
+    net.load_state_dict(state, assign=assign)
     return net.eval()

@@ -23,10 +23,10 @@ from excitebike.game import next_race
 from excitebike.game import start
 from excitebike.learn import avoidance_loss
 from excitebike.learn import batches
+from excitebike.policy import RIDER
 from excitebike.policy import Policy
 from excitebike.policy import load
 from excitebike.policy import observe
-from excitebike.policy import traffic
 from excitebike.search import search
 from excitebike.targets import samples
 
@@ -187,7 +187,7 @@ def test_crash_risk_changed_when_the_same_rivals_were_listed_in_a_different_orde
     game = start("B", 3)
     ram = game.ram_buffer()
     x, _ = observe(ram)
-    rivals = torch.from_numpy(traffic(ram.reshape(1, -1))).view(1, 3, -1)
+    rivals = x[:, RIDER:].view(1, 3, -1)
     assert rivals[0, :, 0].all()
     permuted = x.clone()
     permuted[:, -rivals.numel() :] = rivals.flip(1).flatten(1)

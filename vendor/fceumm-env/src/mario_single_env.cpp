@@ -195,14 +195,10 @@ py::bytes MarioSingleEnv::search_state() {
     return py::bytes(reinterpret_cast<char *>(save_buf_.data()), memstream_get_last_size());
 }
 
-py::tuple MarioSingleEnv::bike_segment(const py::bytes &state, const py::bytes &pads, int slowdown) {
+void MarioSingleEnv::load_search_state(const py::bytes &state) {
     tls_instance = &instance_;
     auto *data = reinterpret_cast<const uint8_t *>(PyBytes_AS_STRING(state.ptr()));
     auto size = static_cast<size_t>(PyBytes_GET_SIZE(state.ptr()));
-    auto *buttons = reinterpret_cast<const uint8_t *>(PyBytes_AS_STRING(pads.ptr()));
-    auto length = PyBytes_GET_SIZE(pads.ptr());
-    if (!length || length > 16 || slowdown < 1)
-        throw std::invalid_argument("Invalid steering segment");
 #ifdef FCEU_FRAME_LAYOUT
     if (size && data[0] == 0) {
         if (!FCEUSS_LoadFrame(instance_.ctx, data + 1, size - 1))
@@ -214,22 +210,6 @@ py::tuple MarioSingleEnv::bike_segment(const py::bytes &state, const py::bytes &
             throw std::invalid_argument("Invalid FCEUmm search snapshot");
         load_state_raw(data, size);
     }
-    const auto *r = game_->ram;
-    auto speed = [r]() { return 256 * r[0x94] + r[0x90]; };
-    int previous = speed(), frames = 0, drops = 0;
-    bool clean = true;
-    do {
-        emulate_frame(buttons[frames++]);
-        int current = speed();
-        if (!r[0x52] && previous - current >= slowdown) ++drops;
-        if (r[0x98] || r[0x9c] || r[0x3e0]) clean = false;
-        previous = current;
-    } while (frames < length && !r[0x52]);
-    py::array_t<uint8_t> ram(NES_RAM_SIZE);
-    std::memcpy(ram.mutable_data(), r, NES_RAM_SIZE);
-    py::object next = py::none();
-    if (!r[0x52]) next = search_state();
-    return py::make_tuple(next, ram, frames, clean && !drops, drops);
 }
 
 py::array_t<uint8_t> MarioSingleEnv::ram_buffer() {

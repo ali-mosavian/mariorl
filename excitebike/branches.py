@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from enum import IntEnum
 from pathlib import Path
 
 import numpy as np
+from mario_single_env.bike import Outcome
 
 from .game import Game
 from .game import Race
@@ -16,15 +16,7 @@ from .game import start
 from .search import HORIZON
 from .search import End
 from .search import advance
-from .search import speed
-
-
-class Outcome(IntEnum):
-    CUTOFF = 0
-    CRASH = 1
-    OVERHEAT = 2
-    FIRST = 3
-    LOWER = 4
+from .search import score_leaf
 
 
 def resolve(env: Game, end: End) -> tuple[Outcome, int]:
@@ -93,7 +85,7 @@ def replay(env: Game, demo: Path, dest: Path) -> dict:
                 reward += gain
                 if end:
                     break
-            score = reward + 23 * (3.25 if end == End.FINISH else speed(ram))
+            score = score_leaf(reward, ram, end)
             if end != record["end"] or abs(score - record["score"]) > 0.0001:
                 raise RuntimeError(f"Different rollout {demo} / {i} / {j}")
             outcomes[i, j], ranks[i, j] = resolve(simulation, end)
