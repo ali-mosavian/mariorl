@@ -87,10 +87,10 @@ class Feedback:
         return torch.randperm(len(self.step), device=self.x.device, generator=rng, dtype=torch.int32).split(BATCH)
 
 
-def rehearse(net: Network, imitation: Imitation, count: int, updates: int) -> int:
+def rehearse(net: Network, imitation: Imitation, experts: Experts, updates: int) -> int:
     # Optimize one complete route per start. Fitting the campaign in isolation
     # erased valid responses to the other starts, even at very low learning rates.
-    x, y = imitation.x[:count], imitation.y[:count]
+    x, y = imitation.x[: experts.rehearsal], imitation.y[: experts.rehearsal]
     optimizer = torch.optim.AdamW(net.parameters(), lr=0.0003, fused=x.is_cuda, weight_decay=0)
     best = None
     for i in range(updates + 1):
@@ -99,11 +99,16 @@ def rehearse(net: Network, imitation: Imitation, count: int, updates: int) -> in
         loss = F.cross_entropy(logits, y, reduction="none")
         if i % 50 == 0 or i == updates:
             errors = logits.argmax(1) != y
-            rank = (int(errors[: imitation.campaign].sum()), int(errors.sum()), float(loss.detach().max()))
+            rank = (
+                int(errors[: experts.campaign].sum()),
+                int(errors[: experts.routes].sum()),
+                int(errors.sum()),
+                float(loss.detach().max()),
+            )
             if best is None or rank < best:
                 best = rank
                 snapshot = {name: data.clone() for name, data in net.state_dict().items()}
-            if i == updates or rank[2] < 0.5:
+            if i == updates or rank[-1] < 0.5:
                 net.load_state_dict(snapshot)
                 return i
         if i in (updates // 2, 3 * updates // 4, 9 * updates // 10):
@@ -143,8 +148,8 @@ def train(
     rehearsal: int = REHEARSAL,
     report: Callable[[Path, dict], None] | None = None,
 ) -> Path:
-    if passes < 1 or rehearsal < 0:
-        raise ValueError("Expected positive passes and nonnegative rehearsal steps")
+    if passes < 0 or rehearsal < 0 or (not passes and (not rehearsal or source is None)):
+        raise ValueError("Provide positive passes or a fitted checkpoint for rehearsal")
     started = time.monotonic()
     torch.manual_seed(seed)
     if device.type == "cuda":
@@ -164,6 +169,7 @@ def train(
         imitation=len(experts.steps),
         campaign=experts.campaign,
         rehearsal=experts.rehearsal,
+        repair_decisions=experts.rehearsal - experts.routes,
         starts=len(experts.covered),
         passes=stages,
     )
@@ -203,7 +209,7 @@ def train(
         )
         path = checkpoint(f"pass-{epoch + 1}", row)
     if rehearsal:
-        steps = rehearse(net, imitation, experts.rehearsal, rehearsal)
+        steps = rehearse(net, imitation, experts, rehearsal)
         auxiliary_loss = refit_feedback(net, feedback, rng)
         fixed, all_errors = imitation.errors(net)
         row = dict(epoch="rehearsal", updates=steps, auxiliary=auxiliary_loss, campaign_errors=fixed, errors=all_errors)

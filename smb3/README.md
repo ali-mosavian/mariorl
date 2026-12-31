@@ -40,7 +40,7 @@ The live budget is split across courses. A job that finishes early returns unuse
 
 1. The teacher navigates the map and searches from emulator snapshots. It may rewind failed attempts. A second console replays the chosen inputs with full rendering. Clears require a changed panel, defeated opponent or rescued king and world advance. Only the controller log and start digests are needed to reconstruct the campaign.
 2. Every four frames the policy reads RAM, nearby objects, local terrain and the previous input. The network predicts one of nine actions, a position value and an outcome for each action. Imitation uses verified wins. The two other heads learn from every rollout, including shared prefixes, revisits and abandoned branches. Each present outcome gets equal loss weight, then each visit, then each decision in that visit.
-3. Rehearsal fits one winning route per start, keeping the continuous campaign first when observations conflict. The search heads are refitted with the shared representation frozen.
+3. Rehearsal fits one uninterrupted winning route per start and the first search horizon after each recovered mistake. A recovery cannot replace a complete route. Conflicting observations favor the continuous campaign. The search heads are refitted with the shared representation frozen.
 4. Self-play uses one life per attempt. MCTS runs up to 16 simulations over three 24-frame segments. The first simulation follows the policy. Live leaf scores combine 75% progress with 25% learned value. Search intervenes on danger, persistent stalls or a verified finish. Half the scheduled starts include a forced four-frame mistake. Successful recoveries supply imitation examples with the forced input removed.
 5. The latest model starts the next round. Selection for `policy.pt` prefers an uninterrupted clear, then more wins on training conditions. `history.json` and `rewards.png` record the candidates. Mean return scores a win as +1, a death as −1 and an unfinished attempt as 0.
 
@@ -56,3 +56,5 @@ make smb3-evaluate
 Each `evaluation/summary.json` separates practice, ten unseen delays, five larger shifts, forced mistakes and one continuous campaign. A scheduled mistake counts toward recovery only if the player reaches it. The individual JSON files retain every attempt. Delays are native NES frames. Mistake positions are zero-based decisions.
 
 `make smb3-audit` checks the saved search paths and replays every accepted episode on the learner. It compares observations, terminal outcomes, branch counts and the live frame budget with the training records. Seeds fix job inputs. Different processors can still disagree on close action scores.
+
+`make smb3-rehearse` rebuilds the demonstrations from recorded wins and repeats the final rehearsal from the same pre-rehearsal checkpoint. It compares the two policies on training conditions without collecting new episodes. Pass `SMB3_ARGS="--round 1"` to replay an earlier round.

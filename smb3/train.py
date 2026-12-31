@@ -22,14 +22,18 @@ from .targets import prepare
 from .teacher import starts
 
 
-def training_args(parser: argparse.ArgumentParser, passes: int) -> None:
+def experiment_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--source", type=Path, required=True, help="Verified teacher directory")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=cores())
-    parser.add_argument("--passes", type=int, default=passes)
     parser.add_argument("--rehearsal", type=int, default=REHEARSAL)
-    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+
+
+def training_args(parser: argparse.ArgumentParser, passes: int) -> None:
+    experiment_args(parser)
+    parser.add_argument("--passes", type=int, default=passes)
+    parser.add_argument("--seed", type=int, default=42)
 
 
 def fit(

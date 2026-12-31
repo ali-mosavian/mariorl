@@ -36,13 +36,14 @@ def test_failed_branches_are_balanced_by_visit_even_when_their_lengths_differ() 
     assert branches.weight[1:3].sum() == pytest.approx(branches.weight[3:6].sum())
 
 
-def test_rehearsal_preserves_the_campaign_and_new_recoveries_across_rounds(tmp_path: Path) -> None:
-    def samples(*keys: int) -> np.ndarray:
-        data = np.zeros(len(keys), dtype=SAMPLE)
-        data["state"][:, 0] = keys
-        data["pad"] = BUTTONS[0]
-        return data
+def samples(*keys: int) -> np.ndarray:
+    data = np.zeros(len(keys), dtype=SAMPLE)
+    data["state"][:, 0] = keys
+    data["pad"] = BUTTONS[0]
+    return data
 
+
+def test_rehearsal_preserves_the_campaign_and_new_recoveries_across_rounds(tmp_path: Path) -> None:
     a = dict(course="a", delay=0)
     b = dict(course="b", delay=2)
     fixed = Experts.merge(None, [(a, samples(2, 3)), (dict(a, campaign=True), samples(1, 2)), (b, samples(4))])
@@ -64,11 +65,11 @@ def test_action_conditioned_feedback_updates_only_the_action_taken_and_refits_wi
     from smb3.policy import Network
 
     torch.manual_seed(7)
-    samples = np.zeros(2, dtype=SAMPLE)
-    samples["pad"] = BUTTONS[1]
-    samples["frames"] = 4
+    observations = samples(0, 0)
+    observations["pad"] = BUTTONS[1]
+    observations["frames"] = 4
     trace = Trace()
-    trace.visit(trace.edge(-1, samples.tobytes()), Result.DEATH, -1.0)
+    trace.visit(trace.edge(-1, observations.tobytes()), Result.DEATH, -1.0)
     data = Branches.combine([Branches.from_archive(trace.archive(b""))])
     feedback = Feedback.load(data, torch.device("cpu"))
     net = Network()
@@ -93,3 +94,35 @@ def test_selection_cannot_choose_an_incomplete_campaign_or_see_blind_results() -
     broken = dict(campaign=dict(completed=False), practice=dict(wins=42, reward=0.9))
     assert rank(continuous) > rank(broken)
     assert rank(dict(continuous, held_out=dict(wins=0))) == rank(dict(continuous, held_out=dict(wins=90)))
+
+
+def test_a_recovery_cannot_displace_a_later_uninterrupted_win_from_the_same_start() -> None:
+    base = dict(course="a", delay=0)
+    alternate = dict(course="a", delay=6)
+    rescue = samples(2, 3, 4)
+    rescue["pad"] = BUTTONS[1]
+    fixed = Experts.merge(
+        None, [(dict(base, campaign=True), samples(1)), (dict(alternate, changed=True, mistake=1), rescue)]
+    )
+    assert ("a", 6) not in fixed.covered
+    result = Experts.merge(fixed, [(alternate, samples(2, 5))])
+    assert result.steps["state"][: result.rehearsal, 0].tolist() == [1, 2, 5, 3, 4]
+    assert result.steps["pad"][: result.rehearsal].tolist() == [BUTTONS[0]] * 3 + [BUTTONS[1]] * 2
+
+
+def test_recovery_rehearsal_keeps_only_the_immediate_response_but_trains_the_full_verified_route(
+    tmp_path: Path,
+) -> None:
+    from smb3.moves import CHUNK
+    from smb3.search import DEPTH
+
+    count = CHUNK * DEPTH
+    success = dict(course="course", delay=0, campaign=True)
+    recovery = dict(course="course", delay=0, changed=True, mistake=2)
+    result = Experts.merge(None, [(success, samples(1)), (recovery, samples(*range(2, count + 7)))])
+    result.save(tmp_path)
+    replayed = Experts.load(tmp_path)
+    assert replayed.campaign == replayed.routes == 1
+    assert replayed.rehearsal == 1 + count
+    assert replayed.steps["state"][1 : replayed.rehearsal, 0].tolist() == list(range(4, count + 4))
+    assert sorted(replayed.steps["state"][:, 0]) == list(range(1, count + 7))

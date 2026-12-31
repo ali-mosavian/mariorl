@@ -54,9 +54,9 @@ verify: native
 	@test -f "$(RUN)/policy.pt" || (echo "Run make train first" && exit 1)
 	MARIO_RUN="$(abspath $(RUN))" $(PYTHON) -m pytest -q
 
-.PHONY: smb3-teacher smb3-train smb3-selfplay smb3-join smb3-play smb3-evaluate smb3-verify smb3-audit
+.PHONY: smb3-teacher smb3-train smb3-selfplay smb3-join smb3-play smb3-evaluate smb3-verify smb3-audit smb3-rehearse
 
-smb3-train smb3-selfplay: export NUMPY_MADVISE_HUGEPAGE ?= 0
+smb3-train smb3-selfplay smb3-rehearse: export NUMPY_MADVISE_HUGEPAGE ?= 0
 
 smb3-teacher: native
 	$(PYTHON) -m smb3.teacher --workers $(WORKERS) --out "$(SMB3_TEACHER)" --attempts $(SMB3_ATTEMPTS) $(SMB3_ARGS)
@@ -86,6 +86,10 @@ smb3-verify: native
 smb3-audit: native
 	$(PYTHON) -m smb3.audit --source "$(SMB3_TEACHER)" --actor "$(SMB3_ACTOR)" --run "$(SMB3_PLAY)" \
 		--workers $(WORKERS) --out "$(SMB3_PLAY)/audit" $(SMB3_ARGS)
+
+smb3-rehearse: native
+	$(PYTHON) -m smb3.rehearse --source "$(SMB3_TEACHER)" --actor "$(SMB3_ACTOR)" --run "$(SMB3_PLAY)" \
+		--workers $(WORKERS) --out "$(SMB3_RUN)/rehearsal" $(SMB3_ARGS)
 
 # Large replay arrays can stall on Linux while the kernel tries to allocate contiguous 2 MiB pages.
 bike bike-recovery bike-selfplay: export NUMPY_MADVISE_HUGEPAGE ?= 0

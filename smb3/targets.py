@@ -12,6 +12,8 @@ import numpy as np
 from mario_rl.outcomes import Result
 
 from .game import BUTTONS
+from .moves import CHUNK
+from .search import DEPTH
 from .traces import Archive
 
 ACTIONS = np.full(256, -1, np.int16)
@@ -66,6 +68,7 @@ class Branches:
 class Experts:
     steps: np.ndarray
     campaign: int
+    routes: int
     rehearsal: int
     covered: frozenset[tuple[str, int]]
 
@@ -74,6 +77,7 @@ class Experts:
             folder / "experts.npz",
             steps=self.steps,
             campaign=self.campaign,
+            routes=self.routes,
             rehearsal=self.rehearsal,
             covered=json.dumps(sorted(self.covered)),
         )
@@ -82,18 +86,27 @@ class Experts:
     def load(cls, folder: Path) -> Experts:
         with np.load(folder / "experts.npz", allow_pickle=False) as data:
             keys = frozenset((course, delay) for course, delay in json.loads(str(data["covered"])))
-            return cls(data["steps"], int(data["campaign"]), int(data["rehearsal"]), keys)
+            routes = int(data["routes"]) if "routes" in data else int(data["rehearsal"])
+            return cls(data["steps"], int(data["campaign"]), routes, int(data["rehearsal"]), keys)
 
     @classmethod
     def merge(cls, fixed: Experts | None, winners: list[tuple[dict, np.ndarray]]) -> Experts:
-        campaign, representatives, other = [], [], []
+        campaign, representatives, repairs, other = [], [], [], []
         seen = set()
         if fixed is not None:
             campaign.append(fixed.steps[: fixed.campaign])
-            representatives.append(fixed.steps[fixed.campaign : fixed.rehearsal])
+            representatives.append(fixed.steps[fixed.campaign : fixed.routes])
+            repairs.append(fixed.steps[fixed.routes : fixed.rehearsal])
             other.append(fixed.steps[fixed.rehearsal :])
             seen.update(fixed.covered)
         for row, data in sorted(winners, key=lambda pair: not pair[0].get("campaign", False)):
+            if row.get("changed"):
+                # The forced decision has been removed. Rehearse one search horizon of
+                # recovery without marking the unperturbed start as demonstrated.
+                index = row["mistake"]
+                repairs.append(data[index : index + CHUNK * DEPTH])
+                other.append(data)
+                continue
             key = row["course"], row["delay"]
             if row.get("campaign"):
                 campaign.append(data)
@@ -105,19 +118,21 @@ class Experts:
         if not campaign:
             raise ValueError("Missing verified campaign")
         count = sum(map(len, campaign))
-        limit = count + sum(map(len, representatives))
-        samples = np.concatenate(campaign + representatives + other)
+        routes = count + sum(map(len, representatives))
+        limit = routes + sum(map(len, repairs))
+        samples = np.concatenate(campaign + representatives + repairs + other)
         # Exact observation conflicts keep the earlier verified action. All distinct recoveries survive.
         states = np.ascontiguousarray(samples["state"])
         keys = states.view(np.dtype((np.void, states.shape[1]))).ravel()
         _, first = np.unique(keys, return_index=True)
-        return cls(samples[np.sort(first)], int((first < count).sum()), int((first < limit).sum()), frozenset(seen))
+        boundaries = (int((first < stop).sum()) for stop in (count, routes, limit))
+        return cls(samples[np.sort(first)], *boundaries, frozenset(seen))
 
 
-def read_trace(folder: Path, row: dict) -> tuple[Branches, np.ndarray]:
+def read_trace(folder: Path, row: dict) -> Archive:
     data = Archive.unpack((folder / "traces" / f"{row['index']}.z").read_bytes())
     data.check(row)
-    return Branches.from_archive(data), data.live
+    return data
 
 
 def expert_steps(row: dict, live: np.ndarray) -> np.ndarray:
@@ -128,15 +143,29 @@ def expert_steps(row: dict, live: np.ndarray) -> np.ndarray:
     return live
 
 
-def prepare(folder: Path, workers: int, fixed: Experts | None = None) -> tuple[Branches, Experts]:
+def demonstrations(
+    folder: Path, workers: int, *, feedback: list[Branches] | None = None
+) -> list[tuple[dict, np.ndarray]]:
     rows = json.loads((folder / "episodes.json").read_text())
+    if feedback is None:
+        rows = [r for r in rows if r["result"] == Result.WIN.name]
+    if not rows:
+        return []
     rows.sort(key=lambda r: (r.get("changed", False), r["frames"], r["index"]))
-    parts = []
     winners = []
     with ThreadPoolExecutor(min(workers, len(rows))) as pool:
-        for row, (branches, live) in zip(rows, pool.map(lambda row: read_trace(folder, row), rows), strict=True):
-            parts.append(branches)
-            samples = expert_steps(row, live)
+        for row, data in zip(rows, pool.map(lambda row: read_trace(folder, row), rows), strict=True):
+            if feedback is not None:
+                feedback.append(Branches.from_archive(data))
+            samples = expert_steps(row, data.live)
             if len(samples):
                 winners.append((row, samples))
+    return winners
+
+
+def prepare(folder: Path, workers: int, fixed: Experts | None = None) -> tuple[Branches, Experts]:
+    parts = []
+    winners = demonstrations(folder, workers, feedback=parts)
+    if not parts:
+        raise ValueError(f"No recorded rollouts in {folder}")
     return Branches.combine(parts), Experts.merge(fixed, winners)
