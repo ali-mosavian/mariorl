@@ -4,6 +4,8 @@ Train one network to play all 32 Super Mario Bros. levels. Only training uses se
 
 The [Excitebike experiment](excitebike/README.md) uses the same emulator and counts only first place.
 
+The [Super Mario Bros. 3 experiment](smb3/README.md) learns World 1 from power-on search and distributed self-play.
+
 ## Run
 
 Use Linux with Git, Make, GCC, G++, uv and a local copy of the NES ROM. The measured setup uses CUDA for training and one CPU worker per hardware thread for FCEUmm. The fork is pinned by the submodule. No saved routes or weights are required.

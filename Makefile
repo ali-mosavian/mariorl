@@ -2,6 +2,13 @@ PYTHON ?= $(CURDIR)/.venv/bin/python
 BUILD ?= $(CURDIR)/build
 ROM ?= $(MARIO_ROM)
 RUN ?= $(BUILD)/policy
+SMB3_RUN ?= $(BUILD)/smb3
+SMB3_TEACHER ?= $(SMB3_RUN)/teacher
+SMB3_ACTOR ?= $(SMB3_RUN)/pretrained
+SMB3_PLAY ?= $(SMB3_RUN)/selfplay
+SMB3_MODEL ?= $(SMB3_PLAY)
+SMB3_WORKER ?= $(SMB3_RUN)/worker
+SMB3_ATTEMPTS ?= 32
 BIKE_RUN ?= $(BUILD)/excitebike
 BIKE_MODEL ?= $(BIKE_RUN)
 BIKE_ROUND ?= 10
@@ -46,6 +53,39 @@ test: native
 verify: native
 	@test -f "$(RUN)/policy.pt" || (echo "Run make train first" && exit 1)
 	MARIO_RUN="$(abspath $(RUN))" $(PYTHON) -m pytest -q
+
+.PHONY: smb3-teacher smb3-train smb3-selfplay smb3-join smb3-play smb3-evaluate smb3-verify smb3-audit
+
+smb3-train smb3-selfplay: export NUMPY_MADVISE_HUGEPAGE ?= 0
+
+smb3-teacher: native
+	$(PYTHON) -m smb3.teacher --workers $(WORKERS) --out "$(SMB3_TEACHER)" --attempts $(SMB3_ATTEMPTS) $(SMB3_ARGS)
+
+smb3-train: native
+	$(PYTHON) -m smb3.train --workers $(WORKERS) --source "$(SMB3_TEACHER)" --out "$(SMB3_ACTOR)" $(SMB3_ARGS)
+
+smb3-selfplay: native
+	$(PYTHON) -m smb3.loop --workers $(WORKERS) --source "$(SMB3_TEACHER)" --actor "$(SMB3_ACTOR)" \
+		--out "$(SMB3_PLAY)" $(if $(SMB3_HOST),--listen "$(SMB3_HOST)") $(SMB3_ARGS)
+
+smb3-join: native
+	$(PYTHON) -m smb3.cluster "$(SMB3_HOST)" --workers $(WORKERS) --out "$(SMB3_WORKER)" $(SMB3_ARGS)
+
+smb3-play: native
+	$(PYTHON) -m smb3.evaluate "$(SMB3_MODEL)/policy.pt" --workers 1 --out "$(SMB3_MODEL)/campaign" $(SMB3_ARGS)
+
+smb3-evaluate: native
+	$(PYTHON) -m smb3.evaluate "$(SMB3_MODEL)/policy.pt" --workers $(WORKERS) --source "$(SMB3_TEACHER)" \
+		--out "$(SMB3_MODEL)/evaluation" $(SMB3_ARGS)
+
+smb3-verify: native
+	@test -f "$(SMB3_ROM)" && test -f "$(SMB3_MODEL)/policy.pt" || (echo "Set SMB3_ROM and SMB3_MODEL" && exit 1)
+	SMB3_TEACHER="$(abspath $(SMB3_TEACHER))" SMB3_POLICY="$(abspath $(SMB3_MODEL))/policy.pt" \
+		$(PYTHON) -m pytest -q tests/test_smb3*.py
+
+smb3-audit: native
+	$(PYTHON) -m smb3.audit --source "$(SMB3_TEACHER)" --actor "$(SMB3_ACTOR)" --run "$(SMB3_PLAY)" \
+		--workers $(WORKERS) --out "$(SMB3_PLAY)/audit" $(SMB3_ARGS)
 
 # Large replay arrays can stall on Linux while the kernel tries to allocate contiguous 2 MiB pages.
 bike bike-recovery bike-selfplay: export NUMPY_MADVISE_HUGEPAGE ?= 0
