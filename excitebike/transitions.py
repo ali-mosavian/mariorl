@@ -9,6 +9,7 @@ import numpy as np
 
 from .branches import Outcome
 from .branches import resolve
+from .game import SLOWDOWN
 from .game import Action
 from .game import Game
 from .game import Pace
@@ -32,6 +33,10 @@ class Segment:
 
 
 def run_segment(sim: Game, state: bytes, controls: bytes) -> Segment:
+    if state[0] == 0:
+        snapshot, ram, frames, clean, drops = sim.bike_segment(state, controls, SLOWDOWN)
+        rank = resolve(sim, End.FINISH)[1] if snapshot is None else 0
+        return Segment(snapshot, ram, frames, clean, drops, rank)
     sim.load_state(np.frombuffer(state, np.uint8))
     ram = sim.ram_buffer()
     pace = Pace(velocity(ram))

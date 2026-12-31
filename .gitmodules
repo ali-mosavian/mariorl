@@ -1,4 +1,4 @@
 [submodule "vendor/libretro-fceumm"]
 	path = vendor/libretro-fceumm
 	url = https://github.com/ali-mosavian/libretro-fceumm.git
-	branch = alim/headless-multi-instance
+	branch = spike/nrom-dynrec

@@ -24,6 +24,8 @@ def exercise() -> None:
     trace = hashlib.sha256()
     for mode, track in COURSES:
         env = start(mode, track)
+        if os.getenv("NROM_JIT") == "1" and not env.nrom_jit_active:
+            raise RuntimeError("The requested NROM JIT was unavailable")
         race = Race(env, render=True)
         for _ in range(3):
             action, branches = search(env, rng)
@@ -42,10 +44,17 @@ def optimize(out: Path, workers: int) -> None:
     out.mkdir(parents=True, exist_ok=True)
     name = "mario_single_env" + sysconfig.get_config_var("EXT_SUFFIX")
     binary = out / name
+    stamp = out / ".nrom-jit"
+    mode = str(int(os.getenv("NROM_JIT") == "1"))
     deps = [Path(__file__), wrapper / "Makefile", core / "Makefile.common"]
     for folder in (wrapper / "src", core / "src"):
         deps.extend(p for p in folder.rglob("*") if p.suffix in (".h", ".cpp", ".c"))
-    if binary.exists() and binary.stat().st_mtime_ns >= max(p.stat().st_mtime_ns for p in deps):
+    if (
+        binary.exists()
+        and stamp.is_file()
+        and stamp.read_text() == mode
+        and binary.stat().st_mtime_ns >= max(p.stat().st_mtime_ns for p in deps)
+    ):
         return
     with TemporaryDirectory(dir=out) as directory:
         work = Path(directory).resolve()
@@ -82,7 +91,9 @@ def optimize(out: Path, workers: int) -> None:
         actual = build(f"-fprofile-use={counters} -fprofile-correction -fprofile-partial-training")
         if expected != actual:
             raise RuntimeError("Optimized core changed a search result")
+        stamp.unlink(missing_ok=True)
         lib.replace(binary)
+        stamp.write_text(mode)
 
 
 def main() -> None:

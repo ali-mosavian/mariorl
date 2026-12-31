@@ -149,7 +149,7 @@ def episode(
     rehearse: bool = False,
 ) -> list[dict]:
     env = start(mode, track, delay)
-    rendered = start(mode, track, delay, True)
+    rendered = start(mode, track, delay, True, capture_rgb=False)
     sim = Game(rom_path())
     rng = random.Random(seed)
     rows = []

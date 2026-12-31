@@ -9,6 +9,7 @@ from dataclasses import field
 from functools import lru_cache
 from pathlib import Path
 
+import mario_single_env as native
 import numpy as np
 import torch
 
@@ -39,30 +40,67 @@ TRACE = np.dtype(
 )
 
 
+class Continuation(torch.nn.Module):
+    def __init__(self, policy: Policy, prediction: Prediction) -> None:
+        super().__init__()
+        self.policy = policy
+        self.value = prediction.value
+
+    def forward(self, x: torch.Tensor, road: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
+        features = self.policy.features(x, road)
+        horizon = torch.full((context.shape[0], 1), DEPTH / HORIZON)
+        inputs = torch.cat((features, context, horizon), dim=1)
+        return self.value(inputs).flatten().clamp(-1, 1 + CLEAN_BONUS)
+
+
 @dataclass(frozen=True, slots=True)
 class Actor:
     policy: Policy
     prediction: Prediction
+    continuation: torch.nn.Module
+    cache: dict[tuple[bytes, ...], float] = field(default_factory=dict, compare=False, repr=False)
+
+    def inputs(self, ram: np.ndarray) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        if hasattr(native, "bike_inputs"):
+            x, road, context = native.bike_inputs(
+                np.ascontiguousarray(ram.reshape(-1, 2048)), self.policy.course is not None
+            )
+            return torch.from_numpy(x), torch.from_numpy(road), torch.from_numpy(context)
+        return (*self.policy.inputs(ram), race_context(ram.reshape(-1, 2048)))
 
     @torch.inference_mode()
     def prior(self, ram: np.ndarray) -> tuple[int, np.ndarray]:
-        pad, scores = self.policy(*self.policy.inputs(ram))
+        pad, scores = self.policy(*self.inputs(ram)[:2])
         return 1 + int(pad.argmax()), (scores[0] / 2).softmax(0).numpy()
 
     @torch.inference_mode()
     def values(self, states: list[np.ndarray]) -> list[float]:
-        ram = np.stack(states)
-        features = self.policy.features(*self.policy.inputs(ram))
-        horizon = torch.full((len(ram), 1), DEPTH / HORIZON)
-        inputs = torch.cat((features, race_context(ram), horizon), dim=1)
-        return self.prediction.value(inputs).flatten().clamp(-1, 1 + CLEAN_BONUS).tolist()
+        ram = states[0][None] if len(states) == 1 else np.stack(states)
+        x, road, context = self.inputs(ram)
+        if len(states) != 1:
+            return self.continuation(x, road, context).tolist()
+        # A batch and a single row can use different GEMM kernels. Only reuse
+        # singleton predictions, with every input to the value head in the key.
+        key = x.numpy().tobytes(), road.numpy().tobytes(), context.numpy().tobytes()
+        if (value := self.cache.get(key)) is None:
+            value = self.continuation(x, road, context).item()
+            if len(self.cache) >= 512:
+                self.cache.clear()
+            self.cache[key] = value
+        return [value]
 
 
 @lru_cache(maxsize=1)
 def actor(folder: Path) -> Actor:
     head = Prediction()
     head.load_state_dict(torch.load(folder / "prediction.pt", map_location="cpu", weights_only=True))
-    return Actor(load(folder / "policy.pt"), head.eval())
+    net = load(folder / "policy.pt")
+    module = Continuation(net, head.eval()).eval()
+    example_ram = np.zeros((1, 2048), np.uint8)
+    example = (*net.inputs(example_ram), race_context(example_ram))
+    with torch.inference_mode():
+        graph = torch.jit.trace(module, example, check_trace=False)
+        return Actor(net, head, torch.jit.freeze(graph, optimize_numerics=False))
 
 
 @dataclass(slots=True)
@@ -191,7 +229,12 @@ def value_reversals(trace: np.ndarray, outcomes: np.ndarray, choices: np.ndarray
 def decide(
     env: Game, sim: Game, model: Actor, rng: random.Random, log: Ledger, step: int, *, clean: bool, explore: bool = True
 ) -> tuple[Action, bool]:
-    root = Node(env.save_state().tobytes(), env.ram_buffer().copy(), clean=clean)
+    state = (
+        env.search_state()
+        if hasattr(sim, "bike_segment") and hasattr(env, "search_state")
+        else env.save_state().tobytes()
+    )
+    root = Node(state, env.ram_buffer().copy(), clean=clean)
     pad, prior = model.prior(root.ram)
     log.policy[step] = prior.argmax()
     if explore:

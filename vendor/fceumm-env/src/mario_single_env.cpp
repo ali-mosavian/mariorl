@@ -46,6 +46,11 @@ MarioSingleEnv::MarioSingleEnv(const std::string &rom_path)
     // Pre-allocate save buffer
     const size_t buf_sz = serialize_size_ > 0 ? serialize_size_ : SERIALIZE_BUF_SIZE;
     save_buf_.resize(buf_sz);
+#ifdef FCEU_FRAME_LAYOUT
+    search_size_ = FCEUSS_PrepareFrame(instance_.ctx);
+    if (search_size_ && search_size_ + 1 > buf_sz)
+        throw std::runtime_error("Search snapshot exceeds the tagged state");
+#endif
 }
 
 MarioSingleEnv::~MarioSingleEnv() {
@@ -83,7 +88,7 @@ void MarioSingleEnv::emulate_frame_render(const uint8_t nes_action) {
     FCEUI_Emulate(instance_.ctx, &gfx, &sound, &ssize, 0);
     count_frame(true);
 
-    if (gfx) {
+    if (gfx && capture_rgb) {
         convert_indexed_to_rgbx(
             gfx,
             instance_.ctx->video.XDBuf + (gfx - instance_.ctx->video.XBuf),
@@ -164,6 +169,67 @@ void MarioSingleEnv::warm_up(const int world, const int level) {
 
     // The historical training starts are one frame past the control transition.
     emulate_frame(0);
+}
+
+bool MarioSingleEnv::nrom_jit_active() const {
+#ifdef FCEU_NROM_JIT
+    return instance_.ctx->jit != nullptr;
+#else
+    return false;
+#endif
+}
+
+py::bytes MarioSingleEnv::search_state() {
+    tls_instance = &instance_;
+#ifdef FCEU_FRAME_LAYOUT
+    if (search_size_) {
+        // A zero prefix distinguishes private snapshots from FCS files.
+        save_buf_[0] = 0;
+        auto size = FCEUSS_SaveFrame(instance_.ctx, save_buf_.data() + 1, save_buf_.size() - 1);
+        if (!size) throw std::runtime_error("Invalidated NROM frame layout");
+        return py::bytes(reinterpret_cast<char *>(save_buf_.data()), size + 1);
+    }
+#endif
+    memstream_set_buffer(save_buf_.data(), save_buf_.size());
+    FCEUSS_Save_Mem(instance_.ctx);
+    return py::bytes(reinterpret_cast<char *>(save_buf_.data()), memstream_get_last_size());
+}
+
+py::tuple MarioSingleEnv::bike_segment(const py::bytes &state, const py::bytes &pads, int slowdown) {
+    tls_instance = &instance_;
+    auto *data = reinterpret_cast<const uint8_t *>(PyBytes_AS_STRING(state.ptr()));
+    auto size = static_cast<size_t>(PyBytes_GET_SIZE(state.ptr()));
+    auto *buttons = reinterpret_cast<const uint8_t *>(PyBytes_AS_STRING(pads.ptr()));
+    auto length = PyBytes_GET_SIZE(pads.ptr());
+    if (!length || length > 16 || slowdown < 1)
+        throw std::invalid_argument("Invalid steering segment");
+#ifdef FCEU_FRAME_LAYOUT
+    if (size && data[0] == 0) {
+        if (!FCEUSS_LoadFrame(instance_.ctx, data + 1, size - 1))
+            throw std::invalid_argument("Invalid NROM search snapshot");
+    } else
+#endif
+    {
+        if (size != serialize_size_ || std::memcmp(data, "FCS", 3))
+            throw std::invalid_argument("Invalid FCEUmm search snapshot");
+        load_state_raw(data, size);
+    }
+    const auto *r = game_->ram;
+    auto speed = [r]() { return 256 * r[0x94] + r[0x90]; };
+    int previous = speed(), frames = 0, drops = 0;
+    bool clean = true;
+    do {
+        emulate_frame(buttons[frames++]);
+        int current = speed();
+        if (!r[0x52] && previous - current >= slowdown) ++drops;
+        if (r[0x98] || r[0x9c] || r[0x3e0]) clean = false;
+        previous = current;
+    } while (frames < length && !r[0x52]);
+    py::array_t<uint8_t> ram(NES_RAM_SIZE);
+    std::memcpy(ram.mutable_data(), r, NES_RAM_SIZE);
+    py::object next = py::none();
+    if (!r[0x52]) next = search_state();
+    return py::make_tuple(next, ram, frames, clean && !drops, drops);
 }
 
 py::array_t<uint8_t> MarioSingleEnv::ram_buffer() {

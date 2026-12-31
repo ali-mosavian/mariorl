@@ -94,11 +94,12 @@ def test_the_value_estimate_reverses_real_choices_without_advancing_the_console(
     on, off = Ledger(), Ledger()
     for i in range(60):
         before = race.ram.copy()
+        saved = game_env.save_state().copy()
         choice, _ = decide(game_env, sim, model, random.Random(i), on, i, clean=race.clean, explore=False)
         with monkeypatch.context() as patch:
             patch.setattr(value_search, "VALUE_SCALE", 0.0)
             baseline, _ = decide(game_env, sim, model, random.Random(i), off, i, clean=race.clean, explore=False)
-        # FCEUmm writes unused padding after the NUL in CPU field names. Check the actual continuation.
+        np.testing.assert_array_equal(game_env.save_state(), saved)
         np.testing.assert_array_equal(race.ram, before)
         race.play(buttons(choice))
         reference.play(buttons(choice))

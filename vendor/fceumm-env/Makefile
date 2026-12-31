@@ -5,8 +5,8 @@ PYTHON_INCLUDE := $(shell $(PYTHON_CMD) -c 'import sysconfig; print(sysconfig.ge
 EXT_SUFFIX := $(shell $(PYTHON_CMD) -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
 
 COMMON_FLAGS := -O3 -march=native -pipe -fPIC -Wall -Wextra -Wno-unused-parameter
-CXXFLAGS := -std=c++17 $(COMMON_FLAGS)
-CFLAGS := -D_DEFAULT_SOURCE -std=c11 $(COMMON_FLAGS) -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-variable
+CXXFLAGS := -std=c++17 $(COMMON_FLAGS) -MMD -MP
+CFLAGS := -D_DEFAULT_SOURCE -std=c11 $(COMMON_FLAGS) -MMD -MP -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-variable
 PY_INCLUDES := -I$(PYBIND11_INCLUDE) -I$(PYTHON_INCLUDE)
 
 # On macOS, don't link Python directly
@@ -46,6 +46,15 @@ all: single_mario
 
 single_mario: $(SINGLE_MARIO_TARGET)
 
+# The JIT changes the shared context layout in both C and C++.
+MODE_STAMP := $(BUILD_DIR)/.nrom-jit-$(if $(filter 1,$(NROM_JIT)),1,0)
+$(MODE_STAMP): | $(BUILD_DIR)
+	rm -f $(BUILD_DIR)/.nrom-jit-0 $(BUILD_DIR)/.nrom-jit-1
+	touch $@
+
+$(SINGLE_MARIO_CPP_OBJS) $(CORE_OBJS): $(MODE_STAMP) Makefile
+-include $(SINGLE_MARIO_CPP_OBJS:.o=.d) $(CORE_OBJS:.o=.d)
+
 $(SINGLE_MARIO_CPP_OBJS): | $(BUILD_DIR)
 $(CORE_OBJS): | $(BUILD_DIR)/core
 
@@ -61,7 +70,7 @@ $(BUILD_DIR)/fceumm_interface.o: $(SRC_DIR)/fceumm_interface.cpp $(SRC_DIR)/fceu
 $(BUILD_DIR)/mario_single_env.o: $(SRC_DIR)/mario_single_env.cpp $(SRC_DIR)/mario_single_env.h $(SRC_DIR)/mario_game.h $(SRC_DIR)/fceumm_interface.h
 	$(CXX) $(CXXFLAGS) $(PY_INCLUDES) $(CORE_INCLUDES) $(CORE_DEFINES) -c $< -o $@
 
-$(BUILD_DIR)/mario_single_env_py.o: $(SRC_DIR)/mario_single_env_py.cpp $(SRC_DIR)/mario_single_env.h
+$(BUILD_DIR)/mario_single_env_py.o: $(SRC_DIR)/mario_single_env_py.cpp $(SRC_DIR)/bike_inputs.h $(SRC_DIR)/mario_single_env.h
 	$(CXX) $(CXXFLAGS) $(PY_INCLUDES) $(CORE_INCLUDES) $(CORE_DEFINES) -c $< -o $@
 
 $(BUILD_DIR)/core/%.o: %.c

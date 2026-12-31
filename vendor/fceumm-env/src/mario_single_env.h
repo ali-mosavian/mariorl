@@ -15,6 +15,11 @@ public:
     void emulate_frame(uint8_t buttons);
     void emulate_frame_render(uint8_t buttons);
 
+    bool capture_rgb = true;
+
+    bool nrom_jit_active() const;
+    py::bytes search_state();
+    py::tuple bike_segment(const py::bytes &state, const py::bytes &pads, int slowdown);
     py::array_t<uint8_t> ram_buffer();
     py::array_t<uint8_t> screen_buffer();
     py::array_t<uint8_t> save_state();
@@ -44,6 +49,7 @@ private:
     std::vector<uint8_t> rom_data_;
     bool is_nsf_ = false;
     size_t serialize_size_ = 0;
+    size_t search_size_ = 0;
 
     // Pre-allocated buffers
     std::vector<uint8_t> save_buf_;

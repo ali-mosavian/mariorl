@@ -56,10 +56,12 @@ def racing(ram: np.ndarray, state: int) -> bool:
     return ram[0x41] == state and ram[0x4F] == 1 and ram[0x47] == 1 and not ram[0x52]
 
 
-def start(mode: str, track: int, delay: int = 0, render: bool = False) -> Game:
+def start(mode: str, track: int, delay: int = 0, render: bool = False, *, capture_rgb: bool = True) -> Game:
     if (mode, track) not in COURSES or delay < 0:
         raise ValueError((mode, track, delay))
     env = Game(rom_path())
+    if not capture_rgb and hasattr(env, "capture_rgb"):
+        env.capture_rgb = False
     ram = env.ram_buffer()
     step = env.step_raw_render if render else env.step_raw
     for frame in range(-delay, 1200):
