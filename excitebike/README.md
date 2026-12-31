@@ -67,6 +67,38 @@ From round two, 30 starts per round use zero delay with no random override or fo
 
 `selfplay-100M/selfplay.png` plots search-assisted rewards. `rewards.png` tracks greedy validation on 200 starts. `round-*/by-track.csv` records repeated firsts. The separate 400-case confirmation runs after selection on the initial, selected and last policies. Rerunning the same command resumes completed episodes and rounds.
 
+## Joining a training run
+
+Use an encrypted private network such as Tailscale. The coordinator and workers need the same checkout, dependencies, native build and local ROM. Only the coordinator needs the teacher data and recovery weights. Generate a key once and securely copy it to the same path on each participating machine.
+
+```sh
+umask 077
+mkdir -p ~/.config/mariorl
+python3 -c 'from pathlib import Path; import secrets; (Path.home()/".config/mariorl/cluster.key").open("x").write(secrets.token_hex(32))'
+```
+
+On the training machine, use its private IPv4 address. It joins its own queue and runs the learner after collection.
+
+```sh
+make bike-selfplay BIKE_HOST="$(tailscale ip -4)" BIKE_PLAY=build/pair BIKE_ARGS="--frames 10000000"
+```
+
+On each extra machine, join at any time. Set `WORKERS` to limit the number of local processes. The default uses all cores.
+
+```sh
+make bike-join BIKE_HOST=tinytim
+```
+
+Check throughput from any checkout with Python 3 and the key.
+
+```sh
+make bike-status BIKE_HOST=tinytim
+```
+
+Workers pull new weights each round and return compressed race and branch files. The worker pool uses `MKL_CBWR=COMPATIBLE` so small differences in CPU math on Intel and AMD do not break ties differently. An unresponsive worker's assignments return to the queue after 60 seconds. Late results cannot count twice. No SSH, rank list, shared filesystem or Ray service is needed during training. Pass `--port` or `--key-file` in `BIKE_ARGS` to override port 27462 or the key path.
+
+The coordinator writes `throughput.jsonl` during collection and `distributed.json` after the last upload. Live frames per second use completed uploads and one wall clock across hosts. Emulator frames include search, menus and rendered replay. Timing starts at the first worker registration and includes checkpoint downloads. Training and evaluation are timed separately. Use the same command to resume completed rounds. An interrupted distributed round can be finished locally by omitting `BIKE_HOST` and setting `MKL_CBWR=COMPATIBLE`.
+
 ## Replaying crash alternatives
 
 `make bike-rehearse BIKE_ROUND=10 BIKE_ARGS=--control` repeats the last standard-start practice from `before-standard.pt`. It reads the original demonstrations, recovery races and verified self-play rounds through the requested round. The main run stays unchanged.

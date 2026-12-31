@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+from contextlib import nullcontext
 from pathlib import Path
 
 import torch
@@ -14,8 +16,10 @@ from mario_rl.runtime import cores
 from mario_rl.runtime import write_json
 
 from . import charts
+from . import cluster
 from .audit import audit
 from .collect import collect
+from .coordinator import Round
 from .evaluate import report
 from .game import rom_path
 from .improve import improve
@@ -65,7 +69,9 @@ def update(run: Run, folder: Path, previous: Path, source: Path, original: Sampl
         return stats
 
 
-def train(run: Run, source: Path, actor: Path, frames: int, chunk: int) -> list[dict]:
+def train(
+    run: Run, source: Path, actor: Path, frames: int, chunk: int, server: cluster.Server | None = None
+) -> list[dict]:
     out = run.out
     if frames < 1 or chunk < 1:
         raise ValueError("Invalid training budget")
@@ -78,7 +84,10 @@ def train(run: Run, source: Path, actor: Path, frames: int, chunk: int) -> list[
     for i, done in enumerate(range(0, frames, chunk), 1):
         folder = out / f"round-{i:02}"
         budget = min(chunk, frames - done)
-        collect(run, current, folder, budget, 10000 + i, rehearse=i > 1)
+        if server is None or (folder / "collected.json").exists():
+            collect(run, current, folder, budget, 10000 + i, rehearse=i > 1)
+        else:
+            server.collect(Round(current, folder, budget, 10000 + i, i > 1, last=done + budget == frames), run)
         charts.selfplay(out)
         stats = update(run, folder, current, source, original, 700000 + i)
         dev = checkpoint(run, folder / "policy.pt", folder / "validation")
@@ -131,11 +140,21 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=cores())
     parser.add_argument("--frames", type=int, default=100_000_000)
     parser.add_argument("--chunk", type=int, default=10_000_000)
+    parser.add_argument("--listen", help="Allow self-play workers to join on this private IP")
+    cluster.connection_args(parser)
     args = parser.parse_args()
+    if args.listen:
+        os.environ["MKL_CBWR"] = "COMPATIBLE"
     args.out.mkdir(parents=True, exist_ok=True)
     run = Run(args.out, args.workers, rom_path)
     try:
-        history = train(run, args.source, args.actor, args.frames, args.chunk)
+        service = (
+            cluster.Server(*cluster.connection(args.listen, args.port, args.key_file)).online()
+            if args.listen
+            else nullcontext()
+        )
+        with service as server:
+            history = train(run, args.source, args.actor, args.frames, args.chunk, server)
         confirm(run, args.actor, history)
     finally:
         run.close()

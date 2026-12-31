@@ -133,6 +133,10 @@ def ride(
     )
 
 
+def legs(track: int, rehearse: bool) -> int:
+    return 6 if rehearse and track == 1 else 2
+
+
 def episode(
     model: Path,
     folder: Path,
@@ -149,8 +153,7 @@ def episode(
     sim = Game(rom_path())
     rng = random.Random(seed)
     rows = []
-    campaign = rehearse and track == 1
-    for leg in range(6 if campaign else 2):
+    for leg in range(legs(track, rehearse)):
         if leg:
             next_race(env, track)
             next_race(rendered, track, True)
@@ -161,6 +164,6 @@ def episode(
         budget -= result.frames
         if not result.advances or budget == 0:
             break
-        if campaign and leg:
+        if leg:
             track += 1
     return rows

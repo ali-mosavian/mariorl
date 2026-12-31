@@ -65,7 +65,21 @@ def totals(rows: list[dict]) -> dict:
     return dict(**summary, outcomes=dict(counts), completed=len(rows) - summary["cutoff"])
 
 
-def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehearse: bool = False) -> dict:
+def quotas(budget: int) -> list[int]:
+    return [budget // STREAMS + int(i < budget % STREAMS) for i in range(STREAMS)]
+
+
+def race_args(seed: int, index: int, budget: int, rehearse: bool) -> tuple[int, str, int, int, int, int, bool]:
+    turn, stream = divmod(index, STREAMS)
+    mode, track, delay, rng = assignment(seed, stream, turn)
+    standard = rehearse and index < 3 * len(COURSES)
+    if standard:
+        mode, track = COURSES[stream % len(COURSES)]
+        delay = 0
+    return index, mode, track, delay, rng, budget, standard
+
+
+def prepare(model: Path, folder: Path, budget: int, seed: int, rehearse: bool) -> dict:
     if budget < 1:
         raise ValueError("Frame budget must be positive")
     for group in ("demos", "branches", "episodes"):
@@ -77,14 +91,20 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
     file = folder / "collection.json"
     if file.exists() and json.loads(file.read_text()) != config:
         raise ValueError("Incompatible collection")
-    if (folder / "collected.json").exists():
-        if not file.exists():
+    if not file.exists():
+        if (folder / "collected.json").exists():
             raise ValueError("Missing collection identity")
+        write_json(file, config)
+    return config
+
+
+def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehearse: bool = False) -> dict:
+    prepare(model, folder, budget, seed, rehearse)
+    if (folder / "collected.json").exists():
         return json.loads((folder / "collected.json").read_text())
-    write_json(file, config)
     started = run.elapsed
     initial, rendered = map(int, run.meter[:2])
-    remaining = [budget // STREAMS + int(i < budget % STREAMS) for i in range(STREAMS)]
+    remaining = quotas(budget)
     pending = {}
     records = {}
 
@@ -106,11 +126,7 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
                     add(stream, turn, rows)
                     turn += 1
                     continue
-            args = assignment(seed, stream, turn)
-            standard = rehearse and turn == 0 and stream < 3 * len(COURSES)
-            if standard:
-                args = (*COURSES[stream % len(COURSES)], 0, args[-1])
-            future = run.submit(episode, model, folder, key, *args, remaining[stream], standard)
+            future = run.submit(episode, model, folder, *race_args(seed, key, remaining[stream], rehearse))
             pending[future] = stream, turn, file
             break
 
