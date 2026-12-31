@@ -6,6 +6,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from .game import DOWN
+from .game import ENCOUNTER
 from .game import LEFT
 from .game import RIGHT
 from .game import START
@@ -19,7 +20,10 @@ type Cell = tuple[int, int]
 NUMBERED = range(0x03, 0x0D)
 FORTRESS = 0x67
 CASTLE = 0xC9
-ROADS = ((RIGHT, 1, 0, 0x45), (DOWN, 0, 1, 0x46), (UP, 0, -1, 0x46), (LEFT, -1, 0, 0x45))
+HORIZONTAL = (0x45, 0xB3)
+VERTICAL = (0x46,)
+ROADS = ((RIGHT, 1, 0, HORIZONTAL), (DOWN, 0, 1, VERTICAL), (UP, 0, -1, VERTICAL), (LEFT, -1, 0, HORIZONTAL))
+MAP_OBJECT_IDS = 0x1F15
 MAP_CONTROL = 13
 IN_STAGE = 3
 
@@ -29,9 +33,12 @@ class Course:
     world: int
     cell: Cell
     tile: int
+    encounter: int | None = None
 
     @property
     def name(self) -> str:
+        if self.encounter is not None:
+            return f"{self.world}-encounter"
         match self.tile:
             case t if t in NUMBERED:
                 return f"{self.world}-{t - NUMBERED.start + 1}"
@@ -68,7 +75,7 @@ def route(bank: bytes, start: Cell) -> tuple[Cell, bytes]:
         x, y = cell
         for pad, dx, dy, road in ROADS:
             dest = x + 2 * dx, y + 2 * dy
-            if dest not in seen and panel(bank, (x + dx, y + dy)) == road and panel(bank, dest) >= 0:
+            if dest not in seen and panel(bank, (x + dx, y + dy)) in road and panel(bank, dest) >= 0:
                 seen.add(dest)
                 queue.append((dest, path + bytes([pad])))
     if not goals:
@@ -82,7 +89,9 @@ def ready(r: memoryview) -> bool:
 
 
 def in_control(r: memoryview) -> bool:
-    return r[0x728] == IN_STAGE and r[0x70A] != 0 and r[0x41B] == 2 and r[0x41D] == 0 and r[0xAB] != 0
+    playing = r[0x728] == IN_STAGE or r[0x729] == ENCOUNTER
+    visible = r[0x70A] != 0 and r[0x41B] in (2, 6) and r[0x41D] == 0 and r[0xAB] != 0
+    return playing and visible and not (r[0x5F3] or r[0x5FD] or r[0x55A])
 
 
 def boot(game: Console) -> bytes:
@@ -95,6 +104,16 @@ def boot(game: Console) -> bytes:
             game.step(0)
             return bytes(inputs) + b"\0"
     raise RuntimeError("Title did not reach the map")
+
+
+def interception(game: Console) -> Course:
+    x, y = location(game.ram)
+    bank = game.cartridge()
+    for i in range(14):
+        px = bank[0x1EF9 + i] + (bank[0x1F07 + i] << 8)
+        if bank[MAP_OBJECT_IDS + i] and px == x * 16 and bank[0x1EEB + i] == y * 16:
+            return Course(game.world, (x, y), panel(bank, (x, y)), i)
+    raise RuntimeError(f"No map opponent at {(x, y)}")
 
 
 def enter(game: Console) -> tuple[Course, bytes]:
@@ -111,6 +130,8 @@ def enter(game: Console) -> tuple[Course, bytes]:
             pad = direction if ready(r) and location(r) == before else 0
             game.step(pad)
             inputs.append(pad)
+            if r[0x729] == ENCOUNTER:
+                return begin(game, interception(game), inputs)
             if ready(r) and location(r) != before:
                 # The last movement tick ignores new button edges, including A.
                 game.step(0)
@@ -120,8 +141,14 @@ def enter(game: Console) -> tuple[Course, bytes]:
             raise RuntimeError(f"Blocked road from {before} towards {goal}, map operation {r[0x729]}")
     if location(r) != course.cell or r[0xE5] != course.tile:
         raise RuntimeError(f"Expected {course}, found {location(r)} on {r[0xE5]:#x}")
+    return begin(game, course, inputs)
+
+
+def begin(game: Console, course: Course, inputs: bytearray) -> tuple[Course, bytes]:
+    r = game.ram
     for i in range(2400):
-        pad = A if not i or (r[0x5FD] and i % 30 == 0) else 0
+        press = (not i and course.encounter is None) or (r[0x5FD] and i % 30 == 0)
+        pad = A if press else 0
         game.step(pad)
         inputs.append(pad)
         if in_control(r):
@@ -142,7 +169,9 @@ def finish(game: Console, course: Course) -> tuple[bool, bytes]:
             exited = True
             rescued |= bool(r[0x73C])
         if ready(r):
-            if course.tile == CASTLE:
+            if course.encounter is not None:
+                won = game.world == course.world and not game.cartridge()[MAP_OBJECT_IDS + course.encounter]
+            elif course.tile == CASTLE:
                 won = rescued and game.world == course.world + 1
             else:
                 won = game.world == course.world and panel(game.cartridge(), course.cell) != course.tile

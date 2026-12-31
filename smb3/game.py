@@ -13,8 +13,17 @@ from mario_rl.rom import checked_rom
 SHA256 = "6ea0777ca520ba7ad7b0ea0f6452140d59aa0b1dffe5045cb1e8020dde10c267"
 A, B, SELECT, START, UP, DOWN, LEFT, RIGHT = (1 << bit for bit in range(8))
 RUN = RIGHT | B
-BUTTONS = (RUN, RUN | A, 0, A, LEFT | B, LEFT | B | A, UP, DOWN, RIGHT, RIGHT | A)
+JUMP = RUN | A
+LATERAL = (0, A, LEFT | A, LEFT | B)
+BUTTONS = (RUN, JUMP, *LATERAL, UP, DOWN, RIGHT)
 FRAME_SKIP = 4
+ENCOUNTER = 15
+WAND_STATE = 0x7BD
+WAND_CAUGHT = 3
+CHEST = 0x52
+ORB = 0x4A
+OBJECT_STATE = 0x661
+OBJECT_ID = 0x671
 
 
 @cache
@@ -32,6 +41,14 @@ def signed(value: int) -> int:
 
 def position(ram: memoryview) -> tuple[int, int]:
     return word(ram, 0x90, 0x75), word(ram, 0xA2, 0x87)
+
+
+def object_position(ram: memoryview, slot: int) -> tuple[int, int]:
+    return word(ram, 0x91 + slot, 0x76 + slot), word(ram, 0xA3 + slot, 0x88 + slot)
+
+
+def collected_orb(ram: memoryview) -> bool:
+    return any(ram[OBJECT_STATE + i] and ram[OBJECT_ID + i] == ORB and ram[0x9A + i] for i in range(5))
 
 
 class Signal(IntEnum):
@@ -63,8 +80,12 @@ class Console:
         if r[0xF1] or (r[0x14] and r[0x713]):
             return Signal.DEATH
         # A third card can go straight to the bonus sequence without the run-off timer.
-        if r[0x14] or (r[0x5F3] and self.cartridge()[0x1974] & 0x80):
+        if r[0x14]:
             return Signal.EXIT
+        if r[0x5F3]:
+            treasure = r[0x729] == ENCOUNTER and r[0x5F3] == 2
+            if treasure or r[WAND_STATE] >= WAND_CAUGHT or self.cartridge()[0x1974] & 0x80 or collected_orb(r):
+                return Signal.EXIT
         return Signal.PLAY
 
     def hold(self, pad: int, frames: int) -> int:
