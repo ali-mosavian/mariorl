@@ -36,8 +36,11 @@ class Prediction(nn.Module):
         risk = raw.gather(1, steer[:, None, None].expand(-1, 1, net.windows)).squeeze(1)
         when = torch.arange(1, net.windows + 1, device=index.device)
         target = (end[:, None] == Outcome.CRASH) & (n[:, None] <= when)
-        # Hazard is -log P(surviving). Use expm1 to keep a small crash probability precise.
-        binary = torch.where(target, -torch.log((-torch.expm1(-risk)).clamp_min(1e-8)), risk)
+        if net.contact is None:
+            binary = F.binary_cross_entropy_with_logits(risk, target.float(), reduction="none")
+        else:
+            # Hazard is -log P(surviving). Use expm1 to keep a small crash probability precise.
+            binary = torch.where(target, -torch.log((-torch.expm1(-risk)).clamp_min(1e-8)), risk)
         hazard = (binary * (horizon[:, None] >= when) * (1 + 2 * target)).mean()
         return (loss * data.weights[index]).mean() + 2.0 * hazard
 
@@ -70,11 +73,18 @@ def accuracy(net: Policy, data: Samples, examples: torch.Tensor) -> float:
 
 
 def fit(
-    data: Samples, out: Path, epochs: tuple[int, ...], passes: int, seed: int = 42, batch_size: int = 512
+    data: Samples,
+    out: Path,
+    epochs: tuple[int, ...],
+    passes: int,
+    seed: int = 42,
+    batch_size: int = 512,
+    *,
+    contact: bool = True,
 ) -> Iterator[tuple[Path, dict]]:
     device = data.x.device
     torch.manual_seed(seed)
-    net = Policy().to(device)
+    net = Policy(contact=contact).to(device)
     head = Prediction().to(device)
     if not passes:
         net.penalty.zero_()
@@ -124,7 +134,7 @@ def fit(
     # Finish with the verified standard starts to keep those controls consistent.
     if len(data.standard):
         if passes:
-            net.penalty.fill_(5.0)
+            net.penalty.fill_(5.0 if contact else 6.0)
         obs, pad, direction = data.standard.unbind(dim=1)
         optimizer = torch.optim.AdamW(net.parameters(), lr=0.00015)
         for _ in range(128):

@@ -57,10 +57,10 @@ def teacher(run: Run) -> list[Path]:
     return list((run.out / "demos").glob("*.npz"))
 
 
-def train(run: Run, data: Samples, out: Path, passes: int) -> None:
+def train(run: Run, data: Samples, out: Path, passes: int, contact: bool) -> None:
     history = []
     name = "all branches" if passes else "imitation only"
-    checkpoints = fit(data, out, EPOCHS, passes)
+    checkpoints = fit(data, out, EPOCHS, passes, contact=contact)
     for step in range(len(EPOCHS) + 1):
         with run.stage(f"{name} training {step + 1}"):
             path, stats = next(checkpoints)
@@ -96,7 +96,7 @@ def selfplay(run: Run, policy: Path, paths: list[Path]) -> list[Path]:
     return [folder / "demos" / row["file"] for row in results]
 
 
-def run_experiment(run: Run, sources: list[Path], compare: bool, actor: Path | None) -> None:
+def run_experiment(run: Run, sources: list[Path], compare: bool, actor: Path | None, contact: bool) -> None:
     if sources:
         paths = []
         for src in sources:
@@ -114,9 +114,9 @@ def run_experiment(run: Run, sources: list[Path], compare: bool, actor: Path | N
         data = samples(paths, "cuda" if torch.cuda.is_available() else "cpu", recovery=actor is not None)
         write_json(run.out / "training.json", dict(**data.counts, files=sorted(p.name for p in paths)))
         print(data.counts, flush=True)
-    train(run, data, run.out, PASSES)
+    train(run, data, run.out, PASSES, contact)
     if compare:
-        train(run, data, run.out / "control", 0)
+        train(run, data, run.out / "control", 0, contact)
     del data
     with run.stage("Hold A"):
         rows = [row for seq in run.map(play, test_cases(None, (0,))) for row in seq]
@@ -133,11 +133,14 @@ def main() -> None:
     parser.add_argument("--source", type=Path, action="append", default=[], help="Reuse a verified collection")
     parser.add_argument("--compare", action="store_true", help="Also train without auxiliary branch losses")
     parser.add_argument("--actor", type=Path, help="Use a frozen student to collect additional recovery examples")
+    parser.add_argument(
+        "--joint-rivals", action="store_true", help="Train the initial actor with a joint rival encoder"
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     run = Run(args.out, args.workers, rom_path)
     try:
-        run_experiment(run, args.source, args.compare, args.actor)
+        run_experiment(run, args.source, args.compare, args.actor, not args.joint_rivals)
     finally:
         run.close()
 

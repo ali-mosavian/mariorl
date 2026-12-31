@@ -23,6 +23,9 @@ from .policy import load
 HELD_OUT = (3, 5, 7, 13, 17, 21, 23, 27, 29, 31)
 LARGE_SHIFTS = (59, 73, 91, 107, 131, 157, 179, 211, 239, 263)
 MISTAKES = tuple(range(24, 178, 17))
+CONFIRM_DELAYS = (12, 15, 25, 33, 35, 37, 39, 41, 43, 45)
+CONFIRM_SHIFTS = (56, 68, 82, 96, 112, 144, 168, 190, 224, 250)
+CONFIRM_MISTAKES = tuple(range(16, 170, 17))
 
 player = cache(load)
 
@@ -94,14 +97,17 @@ def test_cases(path: Path | None, delays: tuple[int, ...], render: bool = True) 
     return [(path, mode, track, d, render) for d in delays for mode, track in COURSES]
 
 
-def report(run: Run, path: Path, out: Path) -> dict:
+def report(run: Run, path: Path, out: Path, *, confirm: bool = False) -> dict:
+    delays, shifts, mistakes = (
+        (CONFIRM_DELAYS, CONFIRM_SHIFTS, CONFIRM_MISTAKES) if confirm else (HELD_OUT, LARGE_SHIFTS, MISTAKES)
+    )
     by_suite = {}
     for name, cases in {
         "standard": test_cases(path, (0,)),
-        "delays": test_cases(path, HELD_OUT),
-        "large_shifts": test_cases(path, LARGE_SHIFTS),
-        "tilt_challenge": [(path, m, t, 0, True, i) for i in MISTAKES for m, t in COURSES],
-        "tilt_final": [(path, m, t, 0, True, i, False, "final") for i in MISTAKES for m, t in COURSES],
+        "delays": test_cases(path, delays),
+        "large_shifts": test_cases(path, shifts),
+        "tilt_challenge": [(path, m, t, 0, True, i) for i in mistakes for m, t in COURSES],
+        "tilt_final": [(path, m, t, 0, True, i, False, "final") for i in mistakes for m, t in COURSES],
     }.items():
         with run.stage(f"{out.name} {name}"):
             rows = [row for seq in run.map(play, cases) for row in seq]
@@ -133,11 +139,12 @@ def main() -> None:
     parser.add_argument("policy", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=cores())
+    parser.add_argument("--confirm", action="store_true", help="Use a second set of delays and mistake timings")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     run = Run(args.out, args.workers, rom_path)
     try:
-        report(run, args.policy, args.out)
+        report(run, args.policy, args.out, confirm=args.confirm)
     finally:
         run.close()
 

@@ -128,7 +128,7 @@ class Policy(nn.Module):
         self.tiles = nn.Embedding(256, 6)
         nn.init.normal_(self.tiles.weight, std=0.15)
         self.throttle = nn.Sequential(nn.Linear(3, 32), nn.ReLU(), nn.Linear(32, 32), nn.ReLU(), nn.Linear(32, 2))
-        # Old checkpoints encoded all three rivals together, with two risk horizons.
+        # The joint encoder sees the entire group and predicts two risk horizons.
         self.width = RIDER + RIVAL * (1 if contact else 3)
         self.windows = WINDOW if contact else 2
         self.ride = nn.Sequential(nn.Linear(self.width, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU())
@@ -157,7 +157,7 @@ class Policy(nn.Module):
 
     def hazard(self, x: torch.Tensor) -> torch.Tensor:
         if self.contact is None:
-            return nn.functional.softplus(self.risk(x).view(-1, len(STEERING), self.windows))
+            return self.risk(x).view(-1, len(STEERING), self.windows)
         rider = x[:, :RIDER]
         bikes = x[:, RIDER:].reshape(-1, 3, RIVAL)
         pair = torch.cat((rider[:, None, :].expand(-1, 3, -1), bikes), dim=-1)
@@ -175,7 +175,7 @@ class Policy(nn.Module):
         steer = self.steer(self.features(x, road))
         hazard = self.hazard(x).detach()
         if self.contact is None:
-            cost = hazard[:, :, 0] + 0.5 * hazard[:, :, 1]
+            cost = nn.functional.softplus(hazard[:, :, 0]) + 0.5 * nn.functional.softplus(hazard[:, :, 1])
         else:
             cost = hazard[:, :, 0] + 0.72 * hazard[:, :, 1] + 0.35 * hazard[:, :, 2]
         return self.throttle(x[:, :3]), steer - self.penalty * cost

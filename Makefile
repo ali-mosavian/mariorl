@@ -13,7 +13,7 @@ export MKL_NUM_THREADS := 1
 export OPENBLAS_NUM_THREADS := 1
 export MPLBACKEND := Agg
 
-.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-verify
+.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-confirm bike-verify
 
 setup:
 	uv sync --frozen
@@ -50,6 +50,9 @@ bike-recovery: native
 
 bike-evaluate: native
 	$(PYTHON) -m excitebike.evaluate "$(BIKE_MODEL)/policy.pt" --out "$(BIKE_MODEL)/repeat" --workers $(WORKERS)
+
+bike-confirm: native
+	$(PYTHON) -m excitebike.evaluate "$(BIKE_MODEL)/policy.pt" --confirm --out "$(BIKE_MODEL)/confirmation" --workers $(WORKERS)
 
 bike-verify: native
 	EXCITEBIKE_DATA="$(abspath $(BIKE_RUN))" EXCITEBIKE_POLICY="$(abspath $(BIKE_MODEL))/policy.pt" \

@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 import torch
 
+from excitebike import evaluate
+from excitebike import train
 from excitebike.branches import Outcome
 from excitebike.branches import replay
 from excitebike.evaluate import play
@@ -136,9 +138,11 @@ def test_greedy_recovery_steps_no_hidden_frames() -> None:
 
 
 @rom
-def test_reloading_the_imitation_control_did_not_keep_the_risk_penalty_off(tmp_path: Path) -> None:
-    inputs = observe(start("B", 2).ram_buffer())
-    model = Policy()
+@pytest.mark.parametrize("contact", [True, False])
+def test_reloading_the_imitation_control_did_not_keep_the_risk_penalty_off(tmp_path: Path, contact: bool) -> None:
+    game = start("B", 2)
+    inputs = observe(game.ram_buffer())
+    model = Policy(contact=contact)
     model.penalty = torch.tensor(0.0)
     checkpoint = tmp_path / "control.pt"
     torch.save(model.state_dict(), checkpoint)
@@ -254,3 +258,12 @@ def test_a_student_first_still_contributes_only_search_targets() -> None:
     mixed = samples([first, student], "cpu", recovery=True)
     assert len(mixed.branches) == len(teacher.branches) + extra
     assert torch.equal(mixed.expert[:, 1:], teacher.expert[:, 1:])
+
+
+def test_the_confirmation_set_has_400_cases_outside_the_first_timing_sweep() -> None:
+    delays = set(evaluate.CONFIRM_DELAYS + evaluate.CONFIRM_SHIFTS)
+    training = train.DELAYS + train.PRACTICE + train.VALIDATION
+    assert len(delays) == 20 and delays.isdisjoint(training + evaluate.HELD_OUT + evaluate.LARGE_SHIFTS)
+    changed = set(evaluate.CONFIRM_MISTAKES)
+    assert len(changed) == 10 and changed.isdisjoint(evaluate.MISTAKES)
+    assert len(COURSES) * (len(delays) + 2 * len(changed)) == 400
