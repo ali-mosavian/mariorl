@@ -10,6 +10,7 @@ Use the Linux tools in the [main setup](../README.md) and a local Excitebike ROM
 git submodule update --init
 uv sync --frozen
 export EXCITEBIKE_ROM=/path/to/excitebike.nes
+export CUBLAS_WORKSPACE_CONFIG=:4096:8 PYTHONHASHSEED=0
 make bike BIKE_ARGS=--compare
 make bike-verify
 make bike-evaluate
@@ -29,13 +30,13 @@ The teacher also plays the finals consecutively after Challenge 1. It can retry 
 
 Imitation labels come from first-place races. Forced inputs are excluded. All simulated paths, including those from races that lost, supply action-conditioned outcomes and value targets at every decision. Shared prefixes reuse RAM. Repeat visits still count.
 
-Each observed outcome has equal total weight in the value and outcome losses. Within an outcome each simulation has equal weight, divided among its decisions. A live cutoff teaches progress. A finish teaches the game's rank. The short-term risk head also learns which steering choices led to crashes within 16 or 32 frames.
+Each observed outcome has equal total weight in the value and outcome losses. Within an outcome each simulation has equal weight, divided among its decisions. A live cutoff teaches progress. A finish teaches the game's rank. The risk head predicts crashes within 16, 32 and 48 frames for each steering choice. It combines the rider's own risk with a shared estimate for each visible rival. Rivals can change order without changing their combined risk.
 
 The network trains for 160 epochs, with four complete passes over simulated decisions. It finishes with 128 updates on verified firsts from standard starts and uninterrupted play. The comparison uses the same first-place labels and update count with branch losses and the risk penalty disabled.
 
 ## Evaluation
 
-`policy.pt` reads current RAM and selects throttle and steering. The value and outcome heads are training-only. The greedy player uses no emulator snapshots, future frames, saved route or fallback policy.
+`policy.pt` reads current RAM, predicts throttle and lowers the scores of risky steering choices. The value and outcome heads are training-only. The greedy player uses no emulator snapshots, future frames, saved route or fallback policy.
 
 `evaluation/results.json` counts firsts per course, final races reached and starts won in both races. Each suite treats an unreached final as a missed win. The tilt suites replace four frames once in the specified race. `campaigns.json` records uninterrupted ranks. The player gets no retries.
 

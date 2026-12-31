@@ -22,6 +22,7 @@ from excitebike.learn import batches
 from excitebike.policy import Policy
 from excitebike.policy import load
 from excitebike.policy import observe
+from excitebike.policy import traffic
 from excitebike.search import search
 from excitebike.targets import samples
 
@@ -173,3 +174,16 @@ def test_reused_prefixes_hid_conflicting_scores_on_repeat_visits(tmp_path: Path)
     np.savez(damaged, **data)
     with pytest.raises(RuntimeError, match="Different rollout"):
         replay(start("A", 1, 42), damaged, tmp_path / "out.npz")
+
+
+@rom
+def test_crash_risk_changed_when_the_same_rivals_were_listed_in_a_different_order() -> None:
+    game = start("B", 3)
+    ram = game.ram_buffer()
+    x, _ = observe(ram)
+    rivals = torch.from_numpy(traffic(ram.reshape(1, -1))).view(1, 3, -1)
+    assert rivals[0, :, 0].all()
+    permuted = x.clone()
+    permuted[:, -rivals.numel() :] = rivals.flip(1).flatten(1)
+    model = Policy()
+    torch.testing.assert_close(model.hazard(x), model.hazard(permuted))

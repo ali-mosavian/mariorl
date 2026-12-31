@@ -33,10 +33,11 @@ class Prediction(nn.Module):
         prediction = self.outcome(torch.cat((x, a), dim=1))
         loss = F.cross_entropy(prediction, end, reduction="none") + (value - data.values[index]).square()
         raw = net.hazard(data.x[obs])
-        risk = raw.gather(1, steer[:, None, None].expand(-1, 1, 2)).squeeze(1)
-        when = torch.arange(1, 3, device=index.device)
+        risk = raw.gather(1, steer[:, None, None].expand(-1, 1, net.windows)).squeeze(1)
+        when = torch.arange(1, net.windows + 1, device=index.device)
         target = (end[:, None] == Outcome.CRASH) & (n[:, None] <= when)
-        binary = F.binary_cross_entropy_with_logits(risk, target.float(), reduction="none")
+        # Hazard is -log P(surviving). Use expm1 to keep a small crash probability precise.
+        binary = torch.where(target, -torch.log((-torch.expm1(-risk)).clamp_min(1e-8)), risk)
         hazard = (binary * (horizon[:, None] >= when) * (1 + 2 * target)).mean()
         return (loss * data.weights[index]).mean() + 2.0 * hazard
 
@@ -110,7 +111,7 @@ def fit(
     # Finish with the verified standard starts to keep those controls consistent.
     if len(data.standard):
         if passes:
-            net.penalty.fill_(6.0)
+            net.penalty.fill_(5.0)
         obs, pad, direction = data.standard.unbind(dim=1)
         optimizer = torch.optim.AdamW(net.parameters(), lr=0.00015)
         for _ in range(128):

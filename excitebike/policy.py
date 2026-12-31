@@ -13,7 +13,9 @@ from .game import Action
 
 OFFSETS = np.arange(-1, 23)
 ROWS = np.array([-1, 0, 1])
-FEATURES = 76
+RIDER = 37
+RIVAL = 13
+WINDOW = 3
 LATENT = 192
 
 
@@ -121,31 +123,61 @@ def observe(ram: np.ndarray) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 class Policy(nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, *, contact: bool = True) -> None:
         super().__init__()
         self.tiles = nn.Embedding(256, 6)
         nn.init.normal_(self.tiles.weight, std=0.15)
         self.throttle = nn.Sequential(nn.Linear(3, 32), nn.ReLU(), nn.Linear(32, 32), nn.ReLU(), nn.Linear(32, 2))
-        self.ride = nn.Sequential(nn.Linear(FEATURES, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU())
+        # Old checkpoints encoded all three rivals together, with two risk horizons.
+        self.width = RIDER + RIVAL * (1 if contact else 3)
+        self.windows = WINDOW if contact else 2
+        self.ride = nn.Sequential(nn.Linear(self.width, 128), nn.SiLU(), nn.Linear(128, 128), nn.SiLU())
         self.road = nn.Sequential(nn.Flatten(), nn.Linear(ROWS.size * OFFSETS.size * 6, 192), nn.SiLU())
         self.trunk = nn.Sequential(nn.Linear(320, 384), nn.SiLU(), nn.Linear(384, LATENT), nn.SiLU())
         self.steer = nn.Linear(LATENT, len(STEERING))
         self.risk = nn.Sequential(
-            nn.Linear(FEATURES, 160), nn.SiLU(), nn.Linear(160, 128), nn.SiLU(), nn.Linear(128, 2 * len(STEERING))
+            nn.Linear(RIDER if contact else self.width, 160),
+            nn.SiLU(),
+            nn.Linear(160, 128),
+            nn.SiLU(),
+            nn.Linear(128, self.windows * len(STEERING)),
+        )
+        self.contact = (
+            nn.Sequential(
+                nn.Linear(RIDER + RIVAL, 128),
+                nn.SiLU(),
+                nn.Linear(128, 128),
+                nn.SiLU(),
+                nn.Linear(128, self.windows * len(STEERING)),
+            )
+            if contact
+            else None
         )
         self.register_buffer("penalty", torch.tensor(3.0))
 
     def hazard(self, x: torch.Tensor) -> torch.Tensor:
-        return self.risk(x).view(-1, len(STEERING), 2)
+        if self.contact is None:
+            return nn.functional.softplus(self.risk(x).view(-1, len(STEERING), self.windows))
+        rider = x[:, :RIDER]
+        bikes = x[:, RIDER:].reshape(-1, 3, RIVAL)
+        pair = torch.cat((rider[:, None, :].expand(-1, 3, -1), bikes), dim=-1)
+        # The negative log survival probabilities add. Inactive riders contribute exactly zero.
+        contact = nn.functional.softplus(self.contact(pair))
+        pressure = (contact * bikes[:, :, :1]).sum(1)
+        risk = nn.functional.softplus(self.risk(rider)) + pressure
+        return risk.reshape(-1, len(STEERING), self.windows)
 
     def features(self, x: torch.Tensor, road: torch.Tensor) -> torch.Tensor:
-        features = torch.cat((self.ride(x), self.road(self.tiles(road))), dim=-1)
+        features = torch.cat((self.ride(x[:, : self.width]), self.road(self.tiles(road))), dim=-1)
         return self.trunk(features)
 
     def forward(self, x: torch.Tensor, road: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         steer = self.steer(self.features(x, road))
         hazard = self.hazard(x).detach()
-        cost = nn.functional.softplus(hazard[:, :, 0]) + 0.5 * nn.functional.softplus(hazard[:, :, 1])
+        if self.contact is None:
+            cost = hazard[:, :, 0] + 0.5 * hazard[:, :, 1]
+        else:
+            cost = hazard[:, :, 0] + 0.72 * hazard[:, :, 1] + 0.35 * hazard[:, :, 2]
         return self.throttle(x[:, :3]), steer - self.penalty * cost
 
     @torch.inference_mode()
@@ -155,8 +187,8 @@ class Policy(nn.Module):
 
 
 def load(path: Path) -> Policy:
-    net = Policy()
     state = torch.load(path, weights_only=True, map_location="cpu")
+    net = Policy(contact="contact.0.weight" in state)
     # The first risk-trained checkpoint had a fixed coefficient.
     state.setdefault("penalty", net.penalty)
     net.load_state_dict(state)
