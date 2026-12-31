@@ -13,26 +13,22 @@ import numpy as np
 import torch
 
 from .branches import Outcome
-from .branches import resolve
 from .game import CLEAN_BONUS
 from .game import LIMIT
 from .game import PERIOD
 from .game import STEERING
 from .game import Action
 from .game import Game
-from .game import Pace
 from .game import finish_reward
-from .game import velocity
 from .learn import Prediction
 from .policy import Policy
 from .policy import load
 from .search import HORIZON
 from .search import SIMULATIONS
-from .search import End
-from .search import advance
 from .search import speed
 from .search import throttle
 from .targets import race_context
+from .transitions import Transitions
 
 DEPTH = 3
 WIDTH = len(STEERING)
@@ -71,7 +67,7 @@ def actor(folder: Path) -> Actor:
 
 @dataclass(slots=True)
 class Node:
-    snapshot: np.ndarray | None
+    snapshot: bytes | None
     ram: np.ndarray
     action: Action = (0, 0)
     reward: float = 0.0
@@ -111,6 +107,7 @@ class Node:
 class Ledger:
     def __init__(self) -> None:
         n = math.ceil(LIMIT / PERIOD)
+        self.transitions = Transitions()
         self.trace = np.zeros((n, SIMULATIONS), TRACE)
         self.indices = np.full((n, SIMULATIONS, DEPTH), -1, np.int32)
         self.values = np.zeros_like(self.indices, np.float32)
@@ -154,7 +151,7 @@ class Ledger:
 
 
 def rollout(
-    sim: Game, ram: np.ndarray, root: Node, opening: Action, rng: random.Random, *, matched: bool
+    sim: Game, transitions: Transitions, root: Node, opening: Action, rng: random.Random, *, matched: bool
 ) -> list[Node]:
     path = [root]
     for depth in range(DEPTH):
@@ -167,14 +164,12 @@ def rollout(
             steer = 0 if matched or not parent.children else parent.select(rng)
             action = (throttle(parent.ram), steer)
         if action[1] not in parent.children:
-            sim.load_state(parent.snapshot)
-            pace = Pace(velocity(ram), parent.clean)
-            gain, end = advance(sim, ram, action, DEPTH - depth, pace)
-            gain -= 4 * pace.drops
-            obs = ram.copy()
-            snapshot = sim.save_state() if end == End.LIVE and depth + 1 < DEPTH else None
-            outcome, rank = resolve(sim, end)
-            parent.children[action[1]] = Node(snapshot, obs, action, parent.reward + gain, outcome, rank, pace.clean)
+            end, gain, outcome, clean = transitions.advance(
+                sim, parent.snapshot, action, DEPTH - depth, int(parent.ram[0x12])
+            )
+            parent.children[action[1]] = Node(
+                end.state, end.ram, action, parent.reward + gain, outcome, end.rank, parent.clean and clean
+            )
         path.append(parent.children[action[1]])
     return path
 
@@ -196,13 +191,12 @@ def value_reversals(trace: np.ndarray, outcomes: np.ndarray, choices: np.ndarray
 def decide(
     env: Game, sim: Game, model: Actor, rng: random.Random, log: Ledger, step: int, *, clean: bool, explore: bool = True
 ) -> tuple[Action, bool]:
-    root = Node(env.save_state(), env.ram_buffer().copy(), clean=clean)
+    root = Node(env.save_state().tobytes(), env.ram_buffer().copy(), clean=clean)
     pad, prior = model.prior(root.ram)
     log.policy[step] = prior.argmax()
     if explore:
         noise = np.array([rng.gammavariate(0.3, 1) for _ in STEERING])
         prior = 0.80 * prior + 0.20 * noise / noise.sum()
-    ram = sim.ram_buffer()
 
     def backup(paths: list[list[Node]], start: int) -> None:
         live = [path[-1].ram for path in paths if path[-1].outcome == Outcome.CUTOFF]
@@ -212,10 +206,10 @@ def decide(
             log.record(step, i, path, value)
 
     # The first wave covers every steering input under matched, neutral continuations.
-    backup([rollout(sim, ram, root, (pad, steer), rng, matched=True) for steer in range(WIDTH)], 0)
+    backup([rollout(sim, log.transitions, root, (pad, steer), rng, matched=True) for steer in range(WIDTH)], 0)
     for i in range(WIDTH, SIMULATIONS):
         steer = root.select(rng, prior)
-        backup([rollout(sim, ram, root, (pad, steer), rng, matched=False)], i)
+        backup([rollout(sim, log.transitions, root, (pad, steer), rng, matched=False)], i)
     log.visits[step] = [child.visits for child in root.children.values()]
     best = max(root.children, key=lambda a: root.children[a].best)
     log.recommended[step] = best

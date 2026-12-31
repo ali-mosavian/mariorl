@@ -55,6 +55,8 @@ The recovery run trains a new network from the same seed on the combined data. I
 
 Every 16 frames MCTS tries all nine steering inputs with matched neutral continuations. Seven more simulations use the policy prior, exploration noise and alternative follow-up moves. Each simulation restores FCEUmm snapshots, looks ahead up to 48 frames and uses the learned value for live leaves. A finish uses the NES results screen. The value head trains against observed outcomes and progress.
 
+Within a race, the search reuses four-frame transitions only when the complete serialized FCEUmm state and controller inputs match. Each tree node keeps its own visits, score and clean history. Reusing an exact transition saves emulator calls without removing any branch targets.
+
 The rider sometimes tries a close alternative or takes a four-frame tilt. Both are excluded from imitation. All visits still train value, outcomes and crash risk. Only first-place races supply imitation targets. The policy and value head continue from the previous round. Each update also rehearses original teacher moves.
 
 An extra input identifies the current track from RAM. It distinguishes identical openings that need different lane changes. Its embedding starts at zero so the first collection uses the original scores.
@@ -88,6 +90,8 @@ On each extra machine, join at any time. Set `WORKERS` to limit the number of lo
 ```sh
 make bike-join BIKE_HOST=tinytim
 ```
+
+On Linux with GCC, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the interpreter and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.
 
 Check throughput from any checkout with Python 3 and the key.
 

@@ -6,6 +6,9 @@ BIKE_RUN ?= $(BUILD)/excitebike
 BIKE_MODEL ?= $(BIKE_RUN)
 BIKE_ROUND ?= 10
 BIKE_PLAY ?= $(BIKE_RUN)/selfplay-100M
+BIKE_PGO ?= 0
+BIKE_NATIVE := $(if $(filter 1,$(BIKE_PGO)),bike-pgo,native)
+BIKE_LIB := $(abspath $(BUILD)$(if $(filter 1,$(BIKE_PGO)),/bike-pgo))
 MCTS_LEAF ?= progress
 WORKERS ?= $(shell getconf _NPROCESSORS_ONLN)
 export MARIO_ROM := $(ROM)
@@ -15,7 +18,7 @@ export MKL_NUM_THREADS := 1
 export OPENBLAS_NUM_THREADS := 1
 export MPLBACKEND := Agg
 
-.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-confirm bike-verify bike-selfplay bike-join bike-status bike-rehearse
+.PHONY: setup native train evaluate recovery test verify bike bike-recovery bike-evaluate bike-confirm bike-verify bike-selfplay bike-join bike-status bike-pgo bike-rehearse
 
 setup:
 	uv sync --frozen
@@ -50,12 +53,15 @@ bike-recovery: native
 	$(PYTHON) -m excitebike.train --out "$(BIKE_RUN)/recovery" --workers $(WORKERS) \
 		--source "$(BIKE_RUN)" --actor "$(BIKE_RUN)/policy.pt" $(BIKE_ARGS)
 
-bike-selfplay: native
-	$(PYTHON) -m excitebike.loop --source "$(BIKE_RUN)" --actor "$(BIKE_RUN)/recovery" \
+bike-pgo:
+	$(PYTHON) -m excitebike.pgo --out "$(abspath $(BUILD))/bike-pgo" --workers $(WORKERS)
+
+bike-selfplay: $(BIKE_NATIVE)
+	PYTHONPATH="$(BIKE_LIB)" $(PYTHON) -m excitebike.loop --source "$(BIKE_RUN)" --actor "$(BIKE_RUN)/recovery" \
 		--out "$(BIKE_PLAY)" --workers $(WORKERS) $(if $(BIKE_HOST),--listen "$(BIKE_HOST)") $(BIKE_ARGS)
 
-bike-join: native
-	$(PYTHON) -m excitebike.cluster join "$(BIKE_HOST)" --workers $(WORKERS) --out "$(BUILD)/bike-worker" $(BIKE_ARGS)
+bike-join: $(BIKE_NATIVE)
+	PYTHONPATH="$(BIKE_LIB)" $(PYTHON) -m excitebike.cluster join "$(BIKE_HOST)" --workers $(WORKERS) --out "$(BUILD)/bike-worker" $(BIKE_ARGS)
 
 bike-status:
 	@python3 -m excitebike.remote "$(BIKE_HOST)" $(BIKE_ARGS)
@@ -74,4 +80,4 @@ bike-verify: native
 	EXCITEBIKE_DATA="$(abspath $(BIKE_RUN))" EXCITEBIKE_POLICY="$(abspath $(BIKE_MODEL))/policy.pt" \
 		EXCITEBIKE_SELFPLAY="$(wildcard $(abspath $(BIKE_MODEL))/selfplay)" \
 		EXCITEBIKE_ACTOR="$(if $(wildcard $(BIKE_MODEL)/prediction.pt),$(abspath $(BIKE_MODEL)))" \
-		$(PYTHON) -m pytest -q tests/test_bike.py tests/test_bike_loop.py tests/test_bike_rehearsal.py tests/test_bike_cluster.py
+		$(PYTHON) -m pytest -q tests/test_bike.py tests/test_bike_loop.py tests/test_bike_rehearsal.py tests/test_bike_cluster.py tests/test_bike_transitions.py

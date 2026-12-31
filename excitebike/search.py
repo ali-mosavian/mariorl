@@ -64,15 +64,26 @@ def throttle(r: np.ndarray) -> int:
 
 def advance(env: Game, r: np.ndarray, action: Action, remaining: int, pace: Pace | None = None) -> tuple[float, End]:
     scroll = int(r[0x12])
-    direction, duration = STEERING[action[1]]
-    penalty = 6 + duration * 0.1 if direction else 0
-    for i, pad in enumerate(buttons(action), 1):
+    frames = play_inputs(env, r, buttons(action), pace)
+    return score_move(r, action, remaining, scroll, frames)
+
+
+def play_inputs(env: Game, r: np.ndarray, inputs: bytes, pace: Pace | None) -> int:
+    for frame, pad in enumerate(inputs, 1):
         env.step_raw(pad)
         if pace is not None:
             pace.observe(r)
         if r[0x52]:
-            # Value time saved through the rest of the common horizon.
-            return ((int(r[0x12]) - scroll) & 255) + (remaining * PERIOD - i) * 3.25 - penalty, End.FINISH
+            return frame
+    return len(inputs)
+
+
+def score_move(r: np.ndarray, action: Action, remaining: int, scroll: int, frames: int) -> tuple[float, End]:
+    direction, duration = STEERING[action[1]]
+    penalty = 6 + duration * 0.1 if direction else 0
+    if r[0x52]:
+        # Value time saved through the rest of the common horizon.
+        return ((int(r[0x12]) - scroll) & 255) + (remaining * PERIOD - frames) * 3.25 - penalty, End.FINISH
     gain = ((int(r[0x12]) - scroll) & 255) - penalty
     if r[0x98] or r[0x9C]:
         return gain - 110, End.CRASH
