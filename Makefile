@@ -47,6 +47,9 @@ verify: native
 	@test -f "$(RUN)/policy.pt" || (echo "Run make train first" && exit 1)
 	MARIO_RUN="$(abspath $(RUN))" $(PYTHON) -m pytest -q
 
+# Large replay arrays can stall on Linux while the kernel tries to allocate contiguous 2 MiB pages.
+bike bike-recovery bike-selfplay: export NUMPY_MADVISE_HUGEPAGE ?= 0
+
 bike: native
 	$(PYTHON) -m excitebike.train --out "$(BIKE_RUN)" --workers $(WORKERS) $(BIKE_ARGS)
 

@@ -164,7 +164,11 @@ def test_connected_pool_reloads_each_round_and_counts_only_that_round(tmp_path: 
                 )
                 server.collect(current, run)
                 summary = json.loads((current.folder / "distributed.json").read_text())
-                assert summary["live_frames"] == audit(current.folder)["frames"] == 67
+                before = run.cpu.value
+                verified = audit(current.folder, run=run)
+                assert run.cpu.value > before
+                assert summary["live_frames"] == verified["frames"] == 67
+                assert verified == audit(current.folder)
                 assert summary["native_frames"] == int(run.meter[0]) - native > 67
                 native = int(run.meter[0])
                 assert json.loads(client.post("join")) == {"wait": not index}

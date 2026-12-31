@@ -61,6 +61,10 @@ Within a race, the search reuses four-frame transitions only when the complete s
 
 The rider sometimes tries a close alternative or takes a four-frame tilt. Both are excluded from imitation. All visits still train value, outcomes and crash risk. Only first-place races supply imitation targets. The policy and value head continue from the previous round. Each update also rehearses original teacher moves.
 
+The coordinator reuses its local `WORKERS` pool to audit races and prepare targets. It preserves filename order and balances outcomes across the whole round. On Linux, allow space in `/dev/shm` for the CPU tensors (about 6.6 GB for the measured 10M-frame round). If a worker's share is too small, the coordinator rebuilds the targets locally.
+
+The training Make targets disable NumPy's huge-page requests to avoid memory compaction stalls. Set `NUMPY_MADVISE_HUGEPAGE=1` to opt back in.
+
 On CUDA, self-play training warms up with real updates, then replays one graph per batch shape. This keeps every sample in uneven batches. CPU runs and short rounds use the same losses without graph capture.
 
 An extra input identifies the current track from RAM. It distinguishes identical openings that need different lane changes. Its embedding starts at zero so the first collection uses the original scores.

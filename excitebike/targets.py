@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from dataclasses import fields
 from pathlib import Path
 
 import numpy as np
 import torch
 from mario_single_env import bike
+
+from mario_rl.runtime import Run
 
 from .branches import Outcome
 from .game import CLEAN_BONUS
@@ -17,7 +21,7 @@ from .policy import encode
 
 
 @dataclass(frozen=True, slots=True)
-class Samples:
+class _Tensors:
     x: torch.Tensor
     tiles: torch.Tensor
     context: torch.Tensor
@@ -27,8 +31,20 @@ class Samples:
     values: torch.Tensor
     weights: torch.Tensor
     alternatives: torch.Tensor
-    counts: dict
     expert_weights: torch.Tensor
+
+
+@dataclass(frozen=True, slots=True)
+class _Partition(_Tensors):
+    outcomes: np.ndarray
+    imitation_races: int
+    student_runs: int
+    student_firsts: int
+
+
+@dataclass(frozen=True, slots=True)
+class Samples(_Tensors):
+    counts: dict
 
     def inputs(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # The tile vocabulary fits in a byte. Use the narrowest indices supported by Embedding.
@@ -71,7 +87,13 @@ def race_context(states: np.ndarray) -> torch.Tensor:
     return torch.from_numpy(encode(states)[2])
 
 
-def samples(paths: list[Path], device: str, *, recovery: bool = False, course: bool = False) -> Samples:
+def _actions(rows: list[np.ndarray], width: int = 3) -> torch.Tensor:
+    if not rows:
+        return torch.empty((0, width), dtype=torch.long)
+    return torch.as_tensor(np.concatenate(rows), dtype=torch.long)
+
+
+def _read(paths: list[Path], recovery: bool, course: bool) -> _Partition:
     features = []
     experts = []
     weights_by_race = []
@@ -81,7 +103,7 @@ def samples(paths: list[Path], device: str, *, recovery: bool = False, course: b
     student_runs = student_firsts = 0
     counts = np.zeros(len(Outcome), np.int64)
     offset = 0
-    for path in sorted(paths, key=lambda p: p.name):
+    for path in paths:
         with np.load(path) as demo, np.load(path.parents[1] / "branches" / path.name) as b:
             states, indices, outcomes = b["states"], b["indices"], b["outcomes"]
             roots = indices[:, 0, 0]
@@ -106,35 +128,103 @@ def samples(paths: list[Path], device: str, *, recovery: bool = False, course: b
         x, tiles, context = map(torch.from_numpy, encode(states, course=course))
         features.append((x, tiles.byte(), context))
         offset += len(states)
-    if not experts:
-        raise ValueError("No first-place demonstrations")
-    x, tiles, context = (torch.cat(t).to(device) for t in zip(*features, strict=True))
-    branches, values, weights = (np.concatenate(a) for a in zip(*aux, strict=True))
-    # Equal weight per outcome, then per simulation. A short crash has fewer inputs than a live rollout.
-    weights *= len(weights) / (np.count_nonzero(counts) * counts[branches[:, -1]])
-    comparisons = np.concatenate(alternatives) if alternatives else np.empty((0, len(STEERING) + 1))
-    stats = dict(
+    x, tiles, context = (torch.cat(t) for t in zip(*features, strict=True))
+    branches, values, weights = (torch.from_numpy(np.concatenate(a)) for a in zip(*aux, strict=True))
+    return _Partition(
+        x=x,
+        tiles=tiles,
+        context=context,
+        expert=_actions(experts),
+        standard=_actions(standard),
+        branches=branches,
+        values=values,
+        weights=weights,
+        alternatives=_actions(alternatives, len(STEERING) + 1),
+        expert_weights=torch.from_numpy(np.concatenate(weights_by_race))
+        if weights_by_race
+        else torch.empty(0, dtype=torch.float32),
+        outcomes=counts,
+        imitation_races=len(experts),
         student_runs=student_runs,
         student_firsts=student_firsts,
-        comparisons=len(comparisons),
+    )
+
+
+def _for_transfer(paths: list[Path], recovery: bool, course: bool, budget: int | None) -> _Partition | None:
+    part = _read(paths, recovery, course)
+    if budget is not None and sum(getattr(part, field.name).nbytes for field in fields(_Tensors)) > budget:
+        return None
+    return part
+
+
+def _join(parts: list[torch.Tensor], device: str) -> torch.Tensor:
+    if len(parts) == 1:
+        return parts[0].to(device)
+    if device == "cpu":
+        return torch.cat(parts)
+    # Copy directly into the final buffer. A second full batch would add several GB to peak memory.
+    first = parts[0]
+    dest = torch.empty((sum(map(len, parts)), *first.shape[1:]), dtype=first.dtype, device=device)
+    start = 0
+    for part in parts:
+        dest[start : start + len(part)].copy_(part, non_blocking=True)
+        start += len(part)
+    return dest
+
+
+def _merge(parts: list[_Partition], device: str, races: int) -> Samples:
+    winners = sum(p.imitation_races for p in parts)
+    if not winners:
+        raise ValueError("No first-place demonstrations")
+    counts = np.sum([p.outcomes for p in parts], axis=0)
+    decisions = sum(len(p.branches) for p in parts)
+    offset = 0
+    for part in parts:
+        if offset:
+            for rows in (part.expert, part.standard, part.branches, part.alternatives):
+                rows[:, 0] += offset
+        offset += len(part.x)
+        # Balance outcomes across the entire round, including partitions with no wins.
+        weights = part.weights.numpy()
+        weights *= decisions / (np.count_nonzero(counts) * counts[part.branches.numpy()[:, -1]])
+    student_firsts = sum(p.student_firsts for p in parts)
+    stats = dict(
+        student_runs=sum(p.student_runs for p in parts),
+        student_firsts=student_firsts,
+        comparisons=sum(len(p.alternatives) for p in parts),
         outcomes={o.name: int(counts[o]) for o in Outcome},
         simulations=int(counts.sum()),
-        decisions=len(branches),
-        states=len(x),
-        firsts=len(experts) + student_firsts,
-        imitation_races=len(experts),
-        races=len(paths),
+        decisions=decisions,
+        states=offset,
+        firsts=winners + student_firsts,
+        imitation_races=winners,
+        races=races,
     )
-    return Samples(
-        x,
-        tiles,
-        context,
-        torch.as_tensor(np.concatenate(experts), device=device, dtype=torch.long),
-        torch.as_tensor(np.concatenate(standard) if standard else np.empty((0, 3)), device=device, dtype=torch.long),
-        torch.from_numpy(branches).to(device),
-        torch.from_numpy(values).to(device),
-        torch.as_tensor(weights, device=device, dtype=torch.float32),
-        torch.as_tensor(comparisons, device=device, dtype=torch.long),
-        stats,
-        torch.as_tensor(np.concatenate(weights_by_race), device=device),
-    )
+    data = {field.name: _join([getattr(p, field.name) for p in parts], device) for field in fields(_Tensors)}
+    data["weights"] = data["weights"].float()
+    return Samples(**data, counts=stats)
+
+
+def samples(
+    paths: list[Path], device: str, *, recovery: bool = False, course: bool = False, run: Run | None = None
+) -> Samples:
+    ordered = sorted(paths, key=lambda p: p.name)
+    n = len(ordered)
+    workers = min(n, run.workers) if run is not None else 1
+    if not n:
+        raise ValueError("No first-place demonstrations")
+    if run is not None and workers > 1:
+        # PyTorch transfers CPU tensors through shared memory. Reserve a page per tensor for rounding.
+        try:
+            space = os.statvfs("/dev/shm")
+            budget = (space.f_bavail // workers - len(fields(_Tensors))) * space.f_frsize
+        except FileNotFoundError:
+            budget = None
+        # Contiguous slices and ordered results preserve the sample order used by seeded training.
+        groups = (ordered[i * n // workers : (i + 1) * n // workers] for i in range(workers))
+        jobs = ((group, recovery, course, budget) for group in groups)
+        parts = [part for part in run.map(_for_transfer, jobs) if part is not None]
+        if len(parts) == workers:
+            return _merge(parts, device, n)
+        del parts
+    return _merge([_read(ordered, recovery, course)], device, n)

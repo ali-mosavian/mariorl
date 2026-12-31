@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from mario_rl.runtime import Run
 from mario_rl.runtime import write_json
 
 from .branches import Outcome
@@ -63,13 +64,18 @@ def inspect(folder: Path, row: dict) -> int:
         return int(value_reversals(trace, outcomes, chosen).sum())
 
 
-def audit(folder: Path) -> dict:
+def audit(folder: Path, *, run: Run | None = None) -> dict:
     rows = json.loads((folder / "races.json").read_text())
     config = json.loads((folder / "collection.json").read_text())
     if len({r["file"] for r in rows}) != len(rows):
         raise ValueError("Duplicate self-play races")
-    for row in rows:
-        row["value_changes"] = inspect(folder, row)
+    changes = (
+        run.map(inspect, ((folder, row) for row in rows))
+        if run is not None and run.workers > 1
+        else (inspect(folder, row) for row in rows)
+    )
+    for row, count in zip(rows, changes, strict=True):
+        row["value_changes"] = count
     stats = totals(rows)
     if stats["frames"] != config["budget"]:
         raise ValueError("Unaccounted live frames")

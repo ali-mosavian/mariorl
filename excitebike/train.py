@@ -111,7 +111,7 @@ def run_experiment(run: Run, sources: list[Path], compare: bool, actor: Path | N
     if len({p.name for p in paths}) != len(paths):
         raise ValueError("Duplicate training races")
     with run.stage("Prepare targets"):
-        data = samples(paths, "cuda" if torch.cuda.is_available() else "cpu", recovery=actor is not None)
+        data = samples(paths, "cuda" if torch.cuda.is_available() else "cpu", recovery=actor is not None, run=run)
         write_json(run.out / "training.json", dict(**data.counts, files=sorted(p.name for p in paths)))
         print(data.counts, flush=True)
     train(run, data, run.out, PASSES, contact)

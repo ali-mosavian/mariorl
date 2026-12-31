@@ -50,8 +50,10 @@ def update(run: Run, folder: Path, previous: Path, source: Path, original: Sampl
     if file.exists():
         return json.loads(file.read_text())
     with run.stage(f"{folder.name} branch audit and targets"):
-        counts = audit(folder)
-        data = samples(list((folder / "demos").glob("*.npz")), original.x.device.type, recovery=True, course=True)
+        counts = audit(folder, run=run)
+        data = samples(
+            list((folder / "demos").glob("*.npz")), original.x.device.type, recovery=True, course=True, run=run
+        )
         for key, field in (
             ("simulations", "rollouts"),
             ("decisions", "decisions"),
@@ -79,7 +81,7 @@ def train(
     baseline = checkpoint(run, actor / "policy.pt", out / "start")
     history = [dict(round=0, frames=0, validation=baseline)]
     with run.stage("Load original first-place demonstrations"):
-        original = samples(list((source / "demos").glob("*.npz")), device, course=True)
+        original = samples(list((source / "demos").glob("*.npz")), device, course=True, run=run)
     current = actor
     for i, done in enumerate(range(0, frames, chunk), 1):
         folder = out / f"round-{i:02}"
