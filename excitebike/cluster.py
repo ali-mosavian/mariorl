@@ -9,11 +9,11 @@ import os
 import secrets
 import socket
 import time
-from concurrent.futures import FIRST_COMPLETED
-from concurrent.futures import wait
+from concurrent.futures import Future
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from mario_rl import workers
 from mario_rl.runtime import Run
 from mario_rl.runtime import cores
 from mario_rl.transport import Endpoint
@@ -79,8 +79,7 @@ class Client(Endpoint):
         digest = status["actor"]
         search = status.get("search")
         plan = Lookahead(search["depth"], tuple(search["deep_finals"])) if search else FULL_SEARCH
-        cpu = run.total_cpu
-        native, rendered = map(int, run.meter[:2])
+        initial = workers.Counters.read(run)
         for name in WEIGHTS:
             weights = self.post(name)
             if hashlib.sha256(weights).hexdigest() != digest[name]:
@@ -88,7 +87,7 @@ class Client(Endpoint):
             (folder / name).write_bytes(weights)
         print(f"Joined {self.address[0]} with {run.workers} workers, verified both checkpoints", flush=True)
         with shared_actor(folder) as checkpoint:
-            return self._poll(run, folder, checkpoint, owner, cpu, native, rendered, plan)
+            return self._poll(run, folder, checkpoint, owner, initial, plan)
 
     def _poll(
         self,
@@ -96,62 +95,30 @@ class Client(Endpoint):
         folder: Path,
         checkpoint: ActorSource,
         owner: str,
-        cpu: float,
-        native: int,
-        rendered: int,
+        initial: workers.Counters,
         plan: Lookahead,
     ) -> bool:
-        pending = {}
-        accepted = frames = 0
-        while True:
-            batch = json.loads(
-                self.post(
-                    "poll",
-                    owner=owner,
-                    running=list(pending.values()),
-                    cpu_seconds=run.total_cpu - cpu,
-                    native_frames=int(run.meter[0]) - native,
-                    rendered=int(run.meter[1]) - rendered,
-                )
+        def schedule(ticket: str, args: list) -> Future:
+            dest = folder / ticket
+            for part in PARTS:
+                (dest / part).mkdir(parents=True)
+            return run.submit(episode, checkpoint, dest, *args, plan)
+
+        def upload(ticket: str, rows: list[dict]) -> int:
+            dest = folder / ticket
+            paths = [dest / part / row["file"] for row in rows for part in PARTS]
+            blobs = [p.read_bytes() for p in paths]
+            accepted = json.loads(
+                self.post("submit", b"".join(blobs), owner=owner, ticket=ticket, rows=rows, sizes=list(map(len, blobs)))
             )
-            if batch["done"]:
-                if pending:
-                    for task in pending:
-                        task.cancel()
-                    wait(pending)
-                print(f"Complete. Contributed {accepted:,} episodes, {frames:,} live frames", flush=True)
-                return batch["more"]
-            for ticket, args in batch["jobs"].items():
-                if len(ticket) != 32 or not ticket.isalnum():
-                    raise ValueError("Invalid lease")
-                dest = folder / ticket
-                for part in PARTS:
-                    (dest / part).mkdir(parents=True)
-                pending[run.submit(episode, checkpoint, dest, *args, plan)] = ticket
-            if not pending:
-                time.sleep(0.1)
-                continue
-            ready, _ = wait(pending, timeout=0.1 if len(pending) < run.workers else 2, return_when=FIRST_COMPLETED)
-            for future in ready:
-                ticket = pending.pop(future)
-                rows = future.result()
-                dest = folder / ticket
-                paths = [dest / part / row["file"] for row in rows for part in PARTS]
-                blobs = [p.read_bytes() for p in paths]
-                if json.loads(
-                    self.post(
-                        "submit", b"".join(blobs), owner=owner, ticket=ticket, rows=rows, sizes=list(map(len, blobs))
-                    )
-                ):
-                    accepted += 1
-                    frames += sum(r["frames"] for r in rows)
-                    if accepted % 16 == 1:
-                        print(f"{accepted:,} episodes   {frames:,} live frames   {run.elapsed:.1f}s", flush=True)
-                for path in paths:
-                    path.unlink()
-                for part in PARTS:
-                    (dest / part).rmdir()
-                dest.rmdir()
+            for path in paths:
+                path.unlink()
+            for part in PARTS:
+                (dest / part).rmdir()
+            dest.rmdir()
+            return sum(r["frames"] for r in rows) if accepted else 0
+
+        return workers.work(self, run, owner, initial, schedule, upload)
 
 
 def main() -> None:
