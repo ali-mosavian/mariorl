@@ -42,3 +42,27 @@ def test_every_proposed_input_can_be_trained_including_a_left_jump_without_run()
                 options = propose(scene, 0, random.Random(seed), guided=guided)
                 for pads in options:
                     assert set(pads) <= set(BUTTONS)
+
+
+def test_vertical_motion_and_backtracking_were_counted_as_stalling_in_a_fortress() -> None:
+    from smb3.search import stationary
+
+    assert not stationary(CAMERA, replace(CAMERA, y=CAMERA.y - 36))
+    assert not stationary(CAMERA, replace(CAMERA, x=CAMERA.x - 20))
+    assert stationary(CAMERA, CAMERA)
+
+
+def test_value_head_changes_the_leaf_backup_and_cannot_override_a_real_death() -> None:
+    import numpy as np
+
+    from mario_rl.outcomes import Result
+    from smb3.search import Node
+    from smb3.search import evaluate
+
+    leaf = Node(np.empty(0, dtype=np.uint8), replace(CAMERA, x=150), 0, estimate=-0.75)
+    _, bad = evaluate(CAMERA, leaf)
+    leaf.estimate = 0.75
+    _, good = evaluate(CAMERA, leaf)
+    assert good - bad == pytest.approx(0.375)
+    leaf.terminal = Result.DEATH
+    assert evaluate(CAMERA, leaf) == (Result.DEATH, -1)

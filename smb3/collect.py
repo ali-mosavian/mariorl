@@ -38,6 +38,7 @@ class Trial:
     delay: int
     budget: int = LIMIT
     simulations: int = SIMULATIONS
+    mistake: int | None = None
 
 
 def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: int = 0) -> tuple[dict, bytes]:
@@ -57,6 +58,7 @@ def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: i
         budget=trial.budget,
         simulations=trial.simulations,
         max_plans=teacher_plans,
+        mistake=trial.mistake,
     )
     won, extra, live = verify(initial, start.course, pads, game.save())
     if not won and game.signal() == Signal.EXIT:
@@ -74,6 +76,8 @@ def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: i
         index=trial.index,
         course=start.course.name,
         delay=trial.delay,
+        mistake=trial.mistake,
+        changed=bool(trace.counts["mistake"]),
         seed=trial.seed,
         result=result.name,
         frames=len(pads),

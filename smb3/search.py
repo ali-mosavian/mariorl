@@ -73,9 +73,7 @@ class Node:
         return max(self.children, key=puct)
 
 
-def expand(
-    game: Console, course: Course, parent: Node, proposal: bytes, actor: Guide | None, trace: Trace, *, leaf: bool
-) -> Node:
+def expand(game: Console, course: Course, parent: Node, proposal: bytes, actor: Guide | None, trace: Trace) -> Node:
     game.restore(parent.snapshot)
     data = bytearray()
     pads = bytearray()
@@ -100,9 +98,6 @@ def expand(
         case Signal.EXIT:
             won, _ = finish(game, course)
             node.terminal = Result.WIN if won else Result.CUTOFF
-        case Signal.PLAY if leaf and actor is not None:
-            node.estimate = actor.value(observe(game, previous))
-            trace.counts["values"] += 1
     return node
 
 
@@ -122,6 +117,16 @@ def progress(start: Scene, end: Scene) -> float:
     return 0.8 * math.tanh(dx / 160) + 0.23 * climb + 0.06 * end.grounded - max(0, end.y - 384) / 120
 
 
+def stationary(start: Scene, end: Scene) -> bool:
+    return (
+        end.room == start.room
+        and not end.transit
+        and end.scroll == start.scroll
+        and abs(end.x - start.x) < 8
+        and abs(end.y - start.y) < 8
+    )
+
+
 def evaluate(start: Scene, leaf: Node) -> tuple[Result, float]:
     if leaf.terminal is not None:
         return leaf.terminal, 1.0 if leaf.terminal == Result.WIN else -1.0
@@ -129,7 +134,7 @@ def evaluate(start: Scene, leaf: Node) -> tuple[Result, float]:
     score = progress(start, end)
     if leaf.estimate is not None:
         score = 0.75 * score + 0.25 * leaf.estimate
-    stalled = end.room == start.room and not end.transit and abs(end.x - start.x) < 8 and end.scroll == start.scroll
+    stalled = stationary(start, end)
     return (Result.STALL if stalled else Result.CUTOFF), max(-0.95, min(0.95, score))
 
 
@@ -141,6 +146,53 @@ class Choice:
     safe: bool
 
 
+@dataclass(frozen=True, slots=True)
+class Rollout:
+    path: list[Node]
+    outcome: Result
+    score: float
+
+    def choice(self, *, entire: bool = False) -> Choice:
+        last = self.path[-1] if entire else self.path[1]
+        pads = b"".join(n.pads for n in self.path[1:]) if entire else last.pads
+        return Choice(pads, last.snapshot, last.scene, self.path[-1].terminal is None or self.outcome == Result.WIN)
+
+
+def simulate(
+    game: Console,
+    course: Course,
+    root: Node,
+    rng: random.Random,
+    trace: Trace,
+    actor: Guide | None,
+    *,
+    preview: bool,
+) -> Rollout:
+    path = [root]
+    expanded = False
+    for _ in range(DEPTH):
+        node = path[-1]
+        slot = node.choose(rng, actor is not None, expanded, preview)
+        if slot not in node.children:
+            node.children[slot] = expand(game, course, node, node.options[slot], actor, trace)
+            expanded = True
+        path.append(node.children[slot])
+        if actor is not None:
+            trace.counts["policy" if not slot else "explore"] += 1
+        if path[-1].terminal is not None:
+            break
+    end = path[-1]
+    if actor is not None and end.terminal is None and end.estimate is None:
+        end.estimate = actor.value(observe(game, end.previous))
+        trace.counts["values"] += 1
+    outcome, score = evaluate(root.scene, end)
+    trace.visit(end.edge, outcome, score)
+    for node in path:
+        node.visits += 1
+        node.total += score
+    return Rollout(path, outcome, score)
+
+
 def plan(
     game: Console,
     course: Course,
@@ -149,39 +201,29 @@ def plan(
     trace: Trace,
     actor: Guide | None = None,
     simulations: int = SIMULATIONS,
+    *,
+    stalled: int = 0,
 ) -> Choice:
     root = Node(game.save(), Scene.read(game), previous)
-    best = -math.inf
-    chosen = None
-    guided = actor is not None
-    for visit in range(simulations):
-        path = [root]
-        rollout = False
-        for depth in range(DEPTH):
-            node = path[-1]
-            slot = node.choose(rng, guided, rollout, guided and not visit)
-            if slot not in node.children:
-                node.children[slot] = expand(
-                    game, course, node, node.options[slot], actor, trace, leaf=depth + 1 == DEPTH
-                )
-                rollout = True
-            path.append(node.children[slot])
-            if guided:
-                trace.counts["policy" if not slot else "explore"] += 1
-            if path[-1].terminal is not None:
-                break
-        end = path[-1]
-        outcome, score = evaluate(root.scene, end)
-        trace.visit(end.edge, outcome, score)
-        for node in path:
-            node.visits += 1
-            node.total += score
-        if outcome == Result.WIN:
-            return Choice(b"".join(n.pads for n in path[1:]), end.snapshot, end.scene, True)
-        if score > best:
-            best = score
-            first = path[1]
-            chosen = Choice(first.pads, first.snapshot, first.scene, end.terminal is None)
-    if chosen is None:
+    if simulations < 1:
         raise ValueError("Search needs a positive simulation budget")
-    return chosen
+    trials = []
+    follow = False
+    for visit in range(simulations):
+        preview = actor is not None and visit == 0
+        result = simulate(game, course, root, rng, trace, actor, preview=preview)
+        if result.outcome == Result.WIN:
+            return result.choice(entire=True)
+        if preview:
+            follow = result.path[-1].terminal is None and (stalled < DEPTH or result.outcome != Result.STALL)
+        trials.append(result)
+    if follow:
+        trace.counts["follow"] += 1
+        return trials[0].choice()
+    if actor is not None and (safe := [trial for trial in trials if trial.path[-1].terminal is None]):
+        # A repair can require several consecutive inputs. Replanning after the first
+        # can revert to precisely the sequence that made the policy fail.
+        recovery = max(safe, key=lambda trial: (trial.path[1].mean, trial.score))
+        trace.counts["repairs"] += 1
+        return recovery.choice(entire=True)
+    return max(trials, key=lambda trial: trial.score).choice()

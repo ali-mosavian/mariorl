@@ -81,3 +81,33 @@ def test_every_guided_rollout_replays_from_the_root_with_the_same_observations_a
             previous = int(row["pad"])
             assert previous in BUTTONS
             assert game.hold(previous, FRAME_SKIP) == row["frames"]
+
+
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+def test_replanning_discarded_the_only_safe_continuation_when_the_policy_ran_into_an_enemy() -> None:
+    game = Console()
+    boot(game)
+    course, _ = enter(game)
+    from smb3.moves import CHUNK
+    from smb3.search import DEPTH
+
+    horizon = DEPTH * CHUNK * FRAME_SKIP
+    game.hold(RUN, 64)
+    checkpoint = game.save()
+    assert game.hold(RUN, horizon) < horizon
+    game.restore(checkpoint)
+
+    class Runner:
+        def action(self, state: bytes) -> int:
+            return RUN
+
+        def value(self, state: bytes) -> float:
+            return 0.0
+
+    trace = Trace()
+    choice = plan(game, course, RUN, random.Random(42), trace, Runner(), 32)
+    assert choice.safe
+    game.restore(checkpoint)
+    game.replay(choice.pads)
+    assert len(choice.pads) == horizon and not game.signal()
+    assert game.save().tobytes() == choice.snapshot.tobytes()
