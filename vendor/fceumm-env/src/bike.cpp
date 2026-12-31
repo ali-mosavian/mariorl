@@ -1,5 +1,6 @@
 #include "bike/inputs.h"
 #include "bike/ledger.h"
+#include "bike/teacher.h"
 #include <pybind11/native_enum.h>
 
 namespace bike {
@@ -49,12 +50,39 @@ static void evaluate(const py::function &model, const Path *paths, int first, in
         if (paths[i].leaf().outcome == Outcome::cutoff) values[i] = estimates[k++].cast<double>();
 }
 
+struct Choose {
+    const py::function &choice;
+
+    int operator()(const int *options, int n) const {
+        py::list items;
+        for (int i = 0; i < n; ++i) items.append(options[i]);
+        return choice(items).cast<int>();
+    }
+};
+
+static Actions controls(const py::bytes &pads, const Vector &penalties) {
+    if (PyBytes_GET_SIZE(pads.ptr()) != 2 * width * period || penalties.size() != width)
+        throw std::invalid_argument("Invalid steering input");
+    return {bytes(pads), penalties.data()};
+}
+
+static py::tuple teacher(MarioSingleEnv &env, const py::bytes &pads, const Vector &penalties,
+                         const py::function &choice, int budget) {
+    py::list branches;
+    auto record = [&](const Ride &ride, int depth, double result) {
+        py::tuple path(ride.length);
+        for (int i = 0; i < ride.length; ++i)
+            path[i] = py::make_tuple(ride.inputs[i].pad, ride.inputs[i].steer);
+        branches.append(py::make_tuple(path, depth, result, ride.end));
+    };
+    auto move = teach(env, controls(pads, penalties), budget, Choose{choice}, record);
+    return py::make_tuple(py::make_tuple(move.pad, move.steer), branches);
+}
+
 static py::list search(Simulator &sim, const py::bytes &pads, const Vector &penalties, const py::bytes &snapshot,
                        const Observation &ram, bool clean, int pad, const Vector &prior, const py::function &choice,
                        const py::function &model, double scale, double win, double clean_win, Ledger &log, int step) {
-    if (PyBytes_GET_SIZE(pads.ptr()) != 2 * width * period || pad < 1 || pad > 2 || prior.size() != width ||
-        penalties.size() != width)
-        throw std::invalid_argument("Invalid root or steering input");
+    if (pad < 1 || pad > 2 || prior.size() != width) throw std::invalid_argument("Invalid search root");
     if (step < 0 || step >= log.visits.shape(0) || *log.visits.data(step, 0) ||
         log.size + max_states > log.states.shape(0))
         throw std::invalid_argument("Expected a fresh MCTS record");
@@ -62,19 +90,14 @@ static py::list search(Simulator &sim, const py::bytes &pads, const Vector &pena
     auto start = std::make_shared<Step>();
     start->state = snapshot;
     std::memcpy(start->ram.data(), observation(ram), NES_RAM_SIZE);
-    Tree tree(sim, {bytes(pads), penalties.data()}, start, clean, log.horizon);
-    auto pick = [&](const int *options, int n) {
-        py::list items;
-        for (int i = 0; i < n; ++i) items.append(options[i]);
-        return choice(items).cast<int>();
-    };
+    Tree tree(sim, controls(pads, penalties), start, clean, log.horizon);
     auto estimate = [&](const Path *paths, int first, int stop, double *values) {
         evaluate(model, paths, first, stop, values);
     };
     auto record = [&](int trial, const Path &path, double value, const Evaluation &evaluation) {
         log.record(step, trial, path, value, evaluation);
     };
-    tree.run(pad, prior.data(), {scale, win, clean_win}, pick, estimate, record);
+    tree.run(pad, prior.data(), {scale, win, clean_win}, Choose{choice}, estimate, record);
 
     py::list peaks;
     for (int i = 0; i < width; ++i) {
@@ -94,6 +117,8 @@ void bind(py::module_ &m, py::class_<MarioSingleEnv> &console) {
     module.attr("road_cells") = lanes * columns;
     module.attr("period") = period;
     module.attr("depth") = depth;
+    module.attr("teacher_depth") = teacher_depth;
+    module.def("teacher", &teacher);
     module.attr("simulations") = simulations;
     module.attr("finish_speed") = finish_speed;
     module.attr("coast") = coast;

@@ -14,19 +14,17 @@ from .game import PERIOD
 from .game import STEERING
 from .game import Action
 from .game import Game
-from .game import buttons
 from .game import finish_reward
 from .inference import DEPTH as DEPTH
 from .inference import Actor
 from .inference import actor as actor
-from .search import penalty
+from .search import PADS
+from .search import PENALTIES
 from .transitions import Transitions
 
 WIDTH = len(STEERING)
 VALUE_SCALE = 36.0
 EXPLORE = 0.045
-PADS = b"".join(buttons((pad, steer)) for pad in (1, 2) for steer in range(WIDTH))
-PENALTIES = np.array([penalty(i) for i in range(WIDTH)], np.float64)
 
 
 class Ledger(bike.Ledger):

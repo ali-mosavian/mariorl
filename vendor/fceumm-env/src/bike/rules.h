@@ -5,7 +5,7 @@
 namespace bike {
 
 constexpr int period = 16, hold = 4;
-constexpr int width = 9, depth = 3, simulations = 16;
+constexpr int width = 9, depth = 3, simulations = 16, teacher_depth = 5;
 static_assert(depth >= 2 && simulations >= width && period % hold == 0);
 // The root and each opening occur once. Later visits can add one state
 // per remaining depth, excluding the terminal leaf.

@@ -11,6 +11,24 @@ namespace bike {
 using Observation = py::array_t<uint8_t, py::array::c_style>;
 using StepRef = std::shared_ptr<const struct Step>;
 
+struct Actions {
+    const uint8_t *pads;
+    const double *penalties;
+
+    const uint8_t *controls(int pad, int steer) const { return pads + ((pad - 1) * width + steer) * period; }
+};
+
+template <class Observe> int play_inputs(MarioSingleEnv &sim, const uint8_t *pads, int length, Observe observe) {
+    auto *r = sim.ram_data();
+    int frames = 0;
+    while (frames < length) {
+        sim.emulate_frame(pads[frames++]);
+        observe(r);
+        if (r[0x52]) break;
+    }
+    return frames;
+}
+
 struct Step {
     py::bytes state;
     std::array<uint8_t, NES_RAM_SIZE> ram;
@@ -32,13 +50,12 @@ inline void run(MarioSingleEnv &sim, const py::bytes &state, const uint8_t *pads
     sim.load_search_state(state);
     const auto *r = sim.ram_data();
     int previous = velocity(r);
-    do {
-        sim.emulate_frame(pads[out.frames++]);
+    out.frames = play_inputs(sim, pads, length, [&](const uint8_t *r) {
         int current = velocity(r);
         if (!r[0x52] && previous - current >= slowdown) ++out.drops;
         if (r[0x98] || r[0x9c] || r[0x3e0]) out.clean = false;
         previous = current;
-    } while (out.frames < length && !r[0x52]);
+    });
     out.clean &= !out.drops;
     std::memcpy(out.ram.data(), r, out.ram.size());
     if (!out.done()) out.state = sim.search_state();
