@@ -22,6 +22,7 @@ public:
     void load_search_state(const py::bytes &snapshot);
     const uint8_t *ram_data() const { return game_->ram; }
     py::array_t<uint8_t> ram_buffer();
+    py::bytes cartridge_ram() const;
     py::array_t<uint8_t> screen_buffer();
     py::array_t<uint8_t> save_state();
     void load_state(py::array_t<uint8_t, py::array::c_style> state);

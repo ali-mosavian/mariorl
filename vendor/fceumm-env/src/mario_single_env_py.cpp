@@ -25,6 +25,7 @@ PYBIND11_MODULE(mario_single_env, m) {
         .def_property_readonly("nrom_jit_active", &MarioSingleEnv::nrom_jit_active)
         .def("search_state", &MarioSingleEnv::search_state)
         .def("ram_buffer", &MarioSingleEnv::ram_buffer)
+        .def("cartridge_ram", &MarioSingleEnv::cartridge_ram)
         .def("screen_buffer", &MarioSingleEnv::screen_buffer)
         .def("save_state", &MarioSingleEnv::save_state)
         .def("load_state", &MarioSingleEnv::load_state, py::arg("state").noconvert())

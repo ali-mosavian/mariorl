@@ -216,6 +216,21 @@ py::array_t<uint8_t> MarioSingleEnv::ram_buffer() {
     return py::array_t<uint8_t>({NES_RAM_SIZE}, {1}, game_->ram, py::cast(this));
 }
 
+py::bytes MarioSingleEnv::cartridge_ram() const {
+    // Bank switches and state loads can remap individual pages. Never export a live pointer.
+    constexpr size_t base = 0x6000, page_size = 2048;
+    char copy[0x2000];
+    const auto &cart = instance_.ctx->cart;
+    for (size_t offset = 0; offset < sizeof(copy); offset += page_size) {
+        const auto address = base + offset;
+        const auto page = address / page_size;
+        if (!cart.PRGIsRAM[page] || !cart.Page[page])
+            throw std::runtime_error("No complete RAM mapping at $6000-$7fff");
+        std::memcpy(copy + offset, cart.Page[page] + address, page_size);
+    }
+    return py::bytes(copy, sizeof(copy));
+}
+
 py::array_t<uint8_t> MarioSingleEnv::screen_buffer() {
     return py::array_t<uint8_t>({NES_HEIGHT, NES_WIDTH, 4}, {NES_WIDTH * 4, 4, 1}, framebuffer_.data(), py::cast(this));
 }
