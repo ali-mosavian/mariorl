@@ -51,13 +51,13 @@ def labels(
     return branches, targets.astype(np.float32), 1 / lengths[row, sim]
 
 
-def unsafe_actions(roots: np.ndarray, trace: np.ndarray, outcomes: np.ndarray) -> np.ndarray:
+def unsafe_actions(roots: np.ndarray, trace: np.ndarray, outcomes: np.ndarray, *, horizon: int = 2) -> np.ndarray:
     # Each opening gets one rollout with neutral steering thereafter, before UCT revisits an action.
     n = len(STEERING)
     trials = trace["inputs"][:, :n]
     if trials.shape[1] != n or not (trials[:, :, 0, 1] == np.arange(n)).all() or trials[:, :, 1:, 1].any():
         raise ValueError("Unmatched steering alternatives")
-    bad = (outcomes[:, :n] == Outcome.CRASH) & ((trials[:, :, :, 0] != 0).sum(axis=2) <= 2)
+    bad = (outcomes[:, :n] == Outcome.CRASH) & ((trials[:, :, :, 0] != 0).sum(axis=2) <= horizon)
     useful = bad.any(1) & ~bad.all(1)
     return np.column_stack((roots, bad))[useful]
 

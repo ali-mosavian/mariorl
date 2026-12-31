@@ -67,6 +67,14 @@ From round two, 30 starts per round use zero delay with no random override or fo
 
 `selfplay-100M/selfplay.png` plots search-assisted rewards. `rewards.png` tracks greedy validation on 200 starts. `round-*/by-track.csv` records repeated firsts. The separate 400-case confirmation runs after selection on the initial, selected and last policies. Rerunning the same command resumes completed episodes and rounds.
 
+## Replaying crash alternatives
+
+`make bike-rehearse BIKE_ROUND=10 BIKE_ARGS=--control` repeats the last standard-start practice from `before-standard.pt`. It reads the original demonstrations, recovery races and verified self-play rounds through the requested round. The main run stays unchanged.
+
+Each replay example has at least one steering choice that crashed within 16 frames and one that survived. Rehearsal discourages the crashing choices only when the throttle matches. A collision after the next decision might still be avoidable.
+
+The policy and greedy validation go to `rehearsal-10/`. The optional `control/` repeats the same number of updates from the same weights using standard starts alone. No additional self-play frames are collected.
+
 ## Evaluation
 
 `policy.pt` reads current RAM, predicts throttle and lowers the scores of risky steering choices. The value head also guides search during training. The greedy player uses no emulator snapshots, future frames, saved route or fallback policy.

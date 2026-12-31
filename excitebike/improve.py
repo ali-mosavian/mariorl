@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 import torch
 from torch.nn import functional as F
 
 from .game import STEERING
+from .learn import AVOIDANCE_WEIGHT
 from .learn import Prediction
 from .learn import accuracy
 from .learn import avoidance_loss
@@ -29,18 +31,27 @@ def clone(net: Policy, data: Samples, batch: torch.Tensor, weights: torch.Tensor
     return ((motor + steering) * data.expert_weights[batch]).mean()
 
 
-def preserve_starts(net: Policy, examples: tuple[torch.Tensor, ...]) -> tuple[int, float]:
+def preserve_starts(
+    net: Policy,
+    examples: tuple[torch.Tensor, ...],
+    *,
+    replay: Callable[[Policy], torch.Tensor] | None = None,
+    steps: int | None = None,
+) -> tuple[int, float]:
     x, tiles, actions = examples
     pad, direction = actions.unbind(dim=1)
     optimizer = torch.optim.AdamW(net.parameters(), lr=0.00015)
-    for step in range(1025):
+    limit = 1024 if steps is None else steps
+    for step in range(limit + 1):
         throttle, steer = net(x, tiles)
-        if step % 16 == 0:
+        if step == limit or (steps is None and step % 16 == 0):
             correct = (throttle.argmax(1) == pad - 1) & (steer.argmax(1) == direction)
             hits = int(correct.sum())
-            if hits == len(correct) or step == 1024:
+            if hits == len(correct) or step == limit:
                 return step, hits / len(correct)
         loss = F.cross_entropy(throttle, pad - 1) + F.cross_entropy(steer, direction)
+        if replay is not None:
+            loss = loss + AVOIDANCE_WEIGHT * replay(net)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         optimizer.step()
@@ -75,7 +86,7 @@ def improve(
         anchor = clone(net, original, replay, weights)
         auxiliary = head.loss(net, data, branches)
         avoid = avoidance_loss(net, data, rng) if len(data.alternatives) else policy.new_zeros(())
-        loss = policy + 0.35 * anchor + 0.35 * auxiliary + 0.3 * avoid
+        loss = policy + 0.35 * anchor + 0.35 * auxiliary + AVOIDANCE_WEIGHT * avoid
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         optimizer.step()

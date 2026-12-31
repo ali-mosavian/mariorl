@@ -16,6 +16,8 @@ from .policy import Policy
 from .search import HORIZON
 from .targets import Samples
 
+AVOIDANCE_WEIGHT = 0.3
+
 
 class Prediction(nn.Module):
     def __init__(self) -> None:
@@ -45,14 +47,18 @@ class Prediction(nn.Module):
         return (loss * data.weights[index]).mean() + 2.0 * hazard
 
 
+def unsafe_cost(score: torch.Tensor, bad: torch.Tensor) -> torch.Tensor:
+    # Minimize -log P(any safe choice) without telling the policy which safe input to copy.
+    safe = score.masked_fill(bad, -torch.inf)
+    return torch.logsumexp(score, 1) - torch.logsumexp(safe, 1)
+
+
 def avoidance_loss(net: Policy, data: Samples, rng: torch.Generator) -> torch.Tensor:
     ids = torch.randint(len(data.alternatives), (160,), device=data.x.device, generator=rng)
     pair = data.alternatives[ids]
     states = pair[:, 0]
     _, score = net(data.x[states], data.tiles[states].long())
-    safe = score.masked_fill(pair[:, 1:].bool(), -torch.inf)
-    # Minimize -log P(any safe choice) without telling the policy which safe input to copy.
-    return (torch.logsumexp(score, 1) - torch.logsumexp(safe, 1)).mean()
+    return unsafe_cost(score, pair[:, 1:].bool()).mean()
 
 
 def batches(size: int, updates: int, passes: int, device: torch.device, seed: int) -> Iterator[torch.Tensor]:
@@ -109,7 +115,7 @@ def fit(
                 count += len(idx)
                 loss += 0.35 * head.loss(net, data, idx)
                 if len(data.alternatives):
-                    loss += 0.3 * avoidance_loss(net, data, rnd)
+                    loss += AVOIDANCE_WEIGHT * avoidance_loss(net, data, rnd)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
