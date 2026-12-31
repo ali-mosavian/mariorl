@@ -2,6 +2,7 @@ PYTHON ?= $(CURDIR)/.venv/bin/python
 BUILD ?= $(CURDIR)/build
 ROM ?= $(MARIO_ROM)
 RUN ?= $(BUILD)/policy
+BIKE_RUN ?= $(BUILD)/excitebike
 MCTS_LEAF ?= progress
 WORKERS ?= $(shell getconf _NPROCESSORS_ONLN)
 export MARIO_ROM := $(ROM)
@@ -11,7 +12,7 @@ export MKL_NUM_THREADS := 1
 export OPENBLAS_NUM_THREADS := 1
 export MPLBACKEND := Agg
 
-.PHONY: setup native train evaluate recovery test verify
+.PHONY: setup native train evaluate recovery test verify bike bike-evaluate bike-verify
 
 setup:
 	uv sync --frozen
@@ -38,3 +39,13 @@ test: native
 verify: native
 	@test -f "$(RUN)/policy.pt" || (echo "Run make train first" && exit 1)
 	MARIO_RUN="$(abspath $(RUN))" $(PYTHON) -m pytest -q
+
+bike: native
+	$(PYTHON) -m excitebike.train --out "$(BIKE_RUN)" --workers $(WORKERS) $(BIKE_ARGS)
+
+bike-evaluate: native
+	$(PYTHON) -m excitebike.evaluate "$(BIKE_RUN)/policy.pt" --out "$(BIKE_RUN)/repeat" --workers $(WORKERS)
+
+bike-verify: native
+	EXCITEBIKE_DATA="$(abspath $(BIKE_RUN))" EXCITEBIKE_POLICY="$(abspath $(BIKE_RUN))/policy.pt" \
+		$(PYTHON) -m pytest -q tests/test_bike.py

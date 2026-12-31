@@ -1,0 +1,42 @@
+# Excitebike
+
+A win requires the game's results screen to report rank 1. Second and third can advance to the next race. They earn zero wins.
+
+## Run
+
+Use the Linux tools in the [main setup](../README.md) and a local Excitebike ROM with SHA-256 `372654d4c62d214d92200288611ff176ae1727949c6f012e2fc95bf2452a33d7`. No Mario ROM or previous policy is needed.
+
+```sh
+git submodule update --init
+uv sync --frozen
+export EXCITEBIKE_ROM=/path/to/excitebike.nes
+make bike BIKE_ARGS=--compare
+make bike-verify
+make bike-evaluate
+```
+
+Training starts in a new `BIKE_RUN` directory, defaulting to `build/excitebike`. Set `WORKERS` to change the CPU count. Omit `BIKE_ARGS=--compare` to skip the matched imitation-only control. To reuse a completed collection, set a new `BIKE_RUN` and pass `BIKE_ARGS="--source build/excitebike --compare"`.
+
+## Teacher
+
+Each start goes through the title and track menus. Selection A is solo. Selection B adds rivals. The teacher races both laps, waits for the game's rank, then plays the final if it qualifies.
+
+MCTS restores FCEUmm snapshots in a separate instance. It explores nine steering options with a temperature-aware throttle, using 16 simulations and an 80-frame horizon. It scores distance and exit speed, with penalties for corrections, crashes and overheating. The best line supplies the next 16 frames of controls. Only executed inputs advance the live race.
+
+The teacher also plays the finals consecutively after Challenge 1. It can retry a missed first during collection. Practice races include three randomly timed four-frame steering mistakes. Every demonstration must reproduce the observed RAM, time and rank in a rendered replay from power-on.
+
+## Student
+
+Imitation labels come from first-place races. Forced inputs are excluded. All simulated paths, including those from races that lost, supply action-conditioned outcomes and value targets at every decision. Shared prefixes reuse RAM. Repeat visits still count.
+
+Each observed outcome has equal total weight in the value and outcome losses. Within an outcome each simulation has equal weight, divided among its decisions. A live cutoff teaches progress. A finish teaches the game's rank. The short-term risk head also learns which steering choices led to crashes within 16 or 32 frames.
+
+The network trains for 160 epochs, with four complete passes over simulated decisions. It finishes with 128 updates on verified firsts from standard starts and uninterrupted play. The comparison uses the same first-place labels and update count with branch losses and the risk penalty disabled.
+
+## Evaluation
+
+`policy.pt` reads current RAM and selects throttle and steering. The value and outcome heads are training-only. The greedy player uses no emulator snapshots, future frames, saved route or fallback policy.
+
+`evaluation/results.json` counts firsts per course, final races reached and starts won in both races. Each suite treats an unreached final as a missed win. The tilt suites replace four frames once in the specified race. `campaigns.json` records uninterrupted ranks. The player gets no retries.
+
+`training.json` counts the simulations and decisions. `rewards.png` plots first-place rates during training. `timing.json` records actual emulator calls including replay, CPU time, wall time and the first ten million frames.

@@ -1,0 +1,135 @@
+"""Behaviour cloning with optional auxiliary losses on all simulated trajectories."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from .branches import Outcome
+from .game import STEERING
+from .policy import LATENT
+from .policy import Policy
+from .search import HORIZON
+from .targets import Samples
+
+
+class Prediction(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.action = nn.Embedding(len(STEERING) * 2, 16)
+        self.value = nn.Sequential(nn.Linear(LATENT + 7, 96), nn.SiLU(), nn.Linear(96, 1))
+        self.outcome = nn.Sequential(nn.Linear(LATENT + 7 + 16, 128), nn.SiLU(), nn.Linear(128, len(Outcome)))
+
+    def loss(self, net: Policy, data: Samples, index: torch.Tensor) -> torch.Tensor:
+        obs, pad, steer, horizon, n, end = data.branches[index].long().unbind(dim=1)
+        features = net.features(data.x[obs], data.tiles[obs].long())
+        x = torch.cat((features, data.context[obs], horizon[:, None] / HORIZON), dim=1)
+        value = self.value(x).squeeze(1)
+        a = self.action(steer + len(STEERING) * (pad - 1))
+        prediction = self.outcome(torch.cat((x, a), dim=1))
+        loss = F.cross_entropy(prediction, end, reduction="none") + (value - data.values[index]).square()
+        raw = net.hazard(data.x[obs])
+        risk = raw.gather(1, steer[:, None, None].expand(-1, 1, 2)).squeeze(1)
+        when = torch.arange(1, 3, device=index.device)
+        target = (end[:, None] == Outcome.CRASH) & (n[:, None] <= when)
+        binary = F.binary_cross_entropy_with_logits(risk, target.float(), reduction="none")
+        hazard = (binary * (horizon[:, None] >= when) * (1 + 2 * target)).mean()
+        return (loss * data.weights[index]).mean() + 2.0 * hazard
+
+
+def batches(size: int, updates: int, passes: int, device: torch.device, seed: int) -> Iterator[torch.Tensor]:
+    rnd = torch.Generator(device=device).manual_seed(seed)
+    for i in range(passes):
+        steps = updates * (i + 1) // passes - updates * i // passes
+        yield from torch.randperm(size, generator=rnd, device=device).tensor_split(steps)
+
+
+@torch.no_grad()
+def accuracy(net: Policy, data: Samples, examples: torch.Tensor) -> float:
+    correct = torch.zeros((), device=data.x.device, dtype=torch.long)
+    for chunk in examples.split(8192):
+        obs, pad, direction = chunk.unbind(dim=1)
+        throttle, steer = net(data.x[obs], data.tiles[obs].long())
+        correct += ((throttle.argmax(1) == pad - 1) & (steer.argmax(1) == direction)).sum()
+    return float(correct / len(examples))
+
+
+def fit(
+    data: Samples, out: Path, epochs: tuple[int, ...], passes: int, seed: int = 42, batch_size: int = 512
+) -> Iterator[tuple[Path, dict]]:
+    device = data.x.device
+    torch.manual_seed(seed)
+    net = Policy().to(device)
+    head = Prediction().to(device)
+    if not passes:
+        net.penalty.zero_()
+    params = list(net.parameters()) + list(head.parameters())
+    optimizer = torch.optim.AdamW(params, lr=0.003)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs[-1], eta_min=0.00015)
+    weights = torch.tensor([1.0] + [1.6] * (len(STEERING) - 1), device=device)
+    out.mkdir(parents=True, exist_ok=True)
+    n = len(data.expert)
+    updates = ((n + batch_size - 1) // batch_size) * epochs[-1]
+    aux = batches(len(data.branches), updates, passes, device, seed + 1)
+    count = 0
+    steps = 0
+    for epoch in range(1, epochs[-1] + 1):
+        for batch in torch.randperm(n, device=device).split(batch_size):
+            obs, pad, direction = data.expert[batch].unbind(dim=1)
+            throttle, steer = net(data.x[obs], data.tiles[obs].long())
+            loss = F.cross_entropy(throttle, pad - 1) + F.cross_entropy(steer, direction, weight=weights)
+            if passes:
+                idx = next(aux)
+                count += len(idx)
+                loss += 0.35 * head.loss(net, data, idx)
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            optimizer.step()
+            steps += 1
+        scheduler.step()
+        if epoch in epochs:
+            path = out / f"epoch-{epoch}.pt"
+            torch.save(net.state_dict(), path)
+            yield (
+                path,
+                dict(
+                    epoch=epoch,
+                    examples=n,
+                    updates=steps,
+                    accuracy=accuracy(net, data, data.expert),
+                    branch_inputs=count,
+                ),
+            )
+    if count != len(data.branches) * passes:
+        raise RuntimeError("Not every simulated decision was trained on")
+    # A shifted teacher may pick a different safe correction at the same observation.
+    # Finish with the verified standard starts to keep those controls consistent.
+    if len(data.standard):
+        if passes:
+            net.penalty.fill_(6.0)
+        obs, pad, direction = data.standard.unbind(dim=1)
+        optimizer = torch.optim.AdamW(net.parameters(), lr=0.00015)
+        for _ in range(128):
+            throttle, steer = net(data.x[obs], data.tiles[obs].long())
+            loss = F.cross_entropy(throttle, pad - 1) + F.cross_entropy(steer, direction)
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            optimizer.step()
+            steps += 1
+    path = out / "policy.pt"
+    torch.save(net.state_dict(), path)
+    yield (
+        path,
+        dict(
+            epoch=epochs[-1],
+            examples=n,
+            updates=steps,
+            accuracy=accuracy(net, data, data.expert),
+            standard_accuracy=accuracy(net, data, data.standard) if len(data.standard) else None,
+            branch_inputs=count,
+        ),
+    )

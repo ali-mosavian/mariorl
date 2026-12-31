@@ -52,8 +52,8 @@ def write_json(path: Path, obj: Any) -> None:
 
 
 class Run:
-    def __init__(self, out: Path, workers: int) -> None:
-        rom_path()
+    def __init__(self, out: Path, workers: int, validate_rom: Callable[[], str] = rom_path) -> None:
+        validate_rom()
         self.start = time.monotonic_ns()
         self.out = out
         self.workers = workers

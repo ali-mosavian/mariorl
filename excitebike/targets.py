@@ -1,0 +1,98 @@
+"""Policy labels come from firsts. All branches train value and action-conditioned outcomes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .branches import Outcome
+from .game import PERIOD
+from .policy import observe
+from .search import HORIZON
+
+
+@dataclass(frozen=True, slots=True)
+class Samples:
+    x: torch.Tensor
+    tiles: torch.Tensor
+    context: torch.Tensor
+    expert: torch.Tensor
+    standard: torch.Tensor
+    branches: torch.Tensor
+    values: torch.Tensor
+    weights: torch.Tensor
+    counts: dict
+
+
+def labels(
+    indices: np.ndarray, trace: np.ndarray, outcomes: np.ndarray, values: np.ndarray, offset: int
+) -> tuple[np.ndarray, ...]:
+    row, sim, step = np.nonzero(indices >= 0)
+    lengths = (indices >= 0).sum(axis=2)
+    if not np.all(lengths) or not np.array_equal(indices >= 0, trace["inputs"][:, :, :, 0] != 0):
+        raise ValueError("Missing simulation inputs")
+    obs = indices[row, sim, step] + offset
+    action = trace["inputs"][row, sim, step]
+    end = outcomes[row, sim]
+    remaining = HORIZON - step
+    targets = values[row, sim, step] / ((remaining * PERIOD + 23) * 3.25)
+    targets = np.where(end == Outcome.CUTOFF, targets, np.where(end == Outcome.FIRST, 1.0, -1.0))
+    branches = np.column_stack((obs, action, remaining, lengths[row, sim] - step, end)).astype(np.int32)
+    return branches, targets.astype(np.float32), 1 / lengths[row, sim]
+
+
+def samples(paths: list[Path], device: str) -> Samples:
+    features = []
+    experts = []
+    standard = []
+    aux = []
+    counts = np.zeros(len(Outcome), np.int64)
+    offset = 0
+    for path in sorted(paths, key=lambda p: p.name):
+        with np.load(path) as demo, np.load(path.parents[1] / "branches" / path.name) as b:
+            states, indices, outcomes = b["states"], b["indices"], b["outcomes"]
+            roots = indices[:, 0, 0]
+            if not np.array_equal(states[roots], demo["ram"]):
+                raise ValueError("The training observations do not match the replay")
+            if int(demo["rank"]) == 1:
+                eligible = ~demo.get("forced", np.zeros(len(roots), bool))
+                experts.append(np.column_stack((roots + offset, demo["actions"]))[eligible])
+                if path.stem.split("-")[1] == "0":
+                    standard.append(experts[-1])
+            counts += np.bincount(outcomes.ravel(), minlength=len(Outcome))
+            aux.append(labels(indices, demo["trace"], outcomes, b["values"], offset))
+        x, tiles = observe(states)
+        # Clock and course help estimate final placing. They are never policy inputs.
+        context = states[:, [0x43, 0x46, 0x57, 0x3BC, 0x68, 0x69]].astype(np.float32) / np.array(
+            [4, 1, 2, 1, 2, 60], np.float32
+        )
+        features.append((x, tiles.byte(), torch.from_numpy(context)))
+        offset += len(states)
+    if not experts:
+        raise ValueError("No first-place demonstrations")
+    x, tiles, context = (torch.cat(t).to(device) for t in zip(*features, strict=True))
+    branches, values, weights = (np.concatenate(a) for a in zip(*aux, strict=True))
+    # Equal weight per outcome, then per simulation. A short crash has fewer inputs than a live rollout.
+    weights *= len(weights) / (np.count_nonzero(counts) * counts[branches[:, -1]])
+    stats = dict(
+        outcomes={o.name: int(counts[o]) for o in Outcome},
+        simulations=int(counts.sum()),
+        decisions=len(branches),
+        states=len(x),
+        firsts=len(experts),
+        races=len(paths),
+    )
+    return Samples(
+        x,
+        tiles,
+        context,
+        torch.as_tensor(np.concatenate(experts), device=device, dtype=torch.long),
+        torch.as_tensor(np.concatenate(standard) if standard else np.empty((0, 3)), device=device, dtype=torch.long),
+        torch.from_numpy(branches).to(device),
+        torch.from_numpy(values).to(device),
+        torch.as_tensor(weights, device=device, dtype=torch.float32),
+        stats,
+    )
