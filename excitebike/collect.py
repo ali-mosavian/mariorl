@@ -175,14 +175,18 @@ def collect(run: Run, model: Path, folder: Path, budget: int, seed: int, *, rehe
         return snapshot()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description: str | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--actor", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--frames", type=int, default=10_000_000)
     parser.add_argument("--seed", type=int, default=10001)
     parser.add_argument("--workers", type=int, default=cores())
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = arguments(__doc__)
     args.out.mkdir(parents=True, exist_ok=True)
     run = Run(args.out, args.workers, rom_path)
     try:

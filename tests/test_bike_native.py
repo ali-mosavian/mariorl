@@ -1,5 +1,6 @@
 """Compare native search against ordinary FCS saves and the training encoder on actual races."""
 
+import json
 import os
 import random
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 
+from excitebike.benchmark import measure
 from excitebike.game import CLEAN_BONUS
 from excitebike.game import SLOWDOWN
 from excitebike.game import Game
@@ -97,3 +99,17 @@ def test_singleton_cache_does_not_replace_a_batched_value_with_another_rounding(
         leaf = torch.cat((features, race_context(group), torch.full((n, 1), DEPTH / HORIZON)), 1)
         expected = model.prediction.value(leaf).flatten().clamp(-1, 1 + CLEAN_BONUS)
         assert expected.tolist() == model.values(list(group))
+
+
+@pytest.mark.skipif(not os.getenv("EXCITEBIKE_ACTOR"), reason="requires the search actor")
+def test_benchmark_excludes_simulated_frames_and_refuses_a_previously_collected_round(tmp_path: Path) -> None:
+    actor_path = Path(os.environ["EXCITEBIKE_ACTOR"])
+    out = tmp_path / "bench"
+    result = measure(out, actor_path, frames=1, workers=1, seed=10001)
+    assert result == json.loads((out / "throughput.json").read_bytes())
+    assert result["seconds"] > result["collection_seconds"] > 0
+    assert result["live_fps"] == 1 / result["seconds"]
+    assert result["native_frames"] > result["rendered_frames"] > result["live_frames"] == 1
+    assert result["simulations"] == 16
+    with pytest.raises(FileExistsError):
+        measure(out, actor_path, frames=1, workers=1, seed=10001)

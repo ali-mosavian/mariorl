@@ -69,6 +69,19 @@ From round two, 30 starts per round use zero delay with no random override or fo
 
 `selfplay-100M/selfplay.png` plots search-assisted rewards. `rewards.png` tracks greedy validation on 200 starts. `round-*/by-track.csv` records repeated firsts. The separate 400-case confirmation runs after selection on the initial, selected and last policies. Rerunning the same command resumes completed episodes and rounds.
 
+## Timing a single machine
+
+Point `BIKE_MODEL` at a directory containing `policy.pt` and `prediction.pt`. This runs one fresh 10M-frame collection with the same exploration, MCTS, value head, branch recording and rendered replay as a first round. It keeps both networks fixed.
+
+```sh
+make bike-benchmark BIKE_MODEL=build/excitebike/recovery BIKE_BENCH=build/bench-01 \
+    BIKE_PGO=1 NROM_JIT=1 WORKERS=16 BIKE_ARGS="--frames 10000000 --seed 10001"
+```
+
+Choose a new `BIKE_BENCH` for each trial. The timer includes collector startup, saving and worker shutdown. Compilation, the independent audit and plotting happen outside the timer. `throughput.json` reports live frames per wall second and a SHA-256 over all race and branch archives in race order. `selfplay.png` plots rewards and firsts when races finish. The round directory holds the raw data and `by-track.csv`.
+
+On Linux x86-64, `NROM_JIT=1` enables the optional FCEUmm recompiler for supported NROM cartridges. Other mappers keep the interpreter. Omit both build switches for a portable build. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
+
 ## Joining a training run
 
 Use an encrypted private network such as Tailscale. The coordinator and workers need the same checkout, dependencies, native build and local ROM. Only the coordinator needs the teacher data and recovery weights. Generate a key once and securely copy it to the same path on each participating machine.
@@ -91,7 +104,7 @@ On each extra machine, join at any time. Set `WORKERS` to limit the number of lo
 make bike-join BIKE_HOST=tinytim
 ```
 
-On Linux with GCC, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the interpreter and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.
+On Linux with GCC, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the core and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.
 
 Check throughput from any checkout with Python 3 and the key.
 
