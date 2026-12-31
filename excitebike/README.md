@@ -83,12 +83,12 @@ Point `BIKE_MODEL` at a directory containing `policy.pt` and `prediction.pt`. Th
 
 ```sh
 make bike-benchmark BIKE_MODEL=build/excitebike/recovery BIKE_BENCH=build/bench-01 \
-    BIKE_PGO=1 NROM_JIT=1 WORKERS=16 BIKE_ARGS="--frames 10000000 --seed 10001"
+    BIKE_PGO=1 WORKERS=16 BIKE_ARGS="--frames 10000000 --seed 10001"
 ```
 
 Choose a new `BIKE_BENCH` for each trial. The timer includes collector startup, saving and worker shutdown. Compilation, the independent audit and plotting happen outside the timer. `throughput.json` reports live frames per wall second and a SHA-256 over all race and branch archives in race order. `selfplay.png` plots rewards and firsts when races finish. The round directory holds the raw data and `by-track.csv`.
 
-On x86-64 Linux and both Intel and Apple Silicon Macs, `NROM_JIT=1` enables the optional FCEUmm recompiler for supported NROM cartridges. Other mappers keep the interpreter. Omit both build switches for a portable build. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
+The [CPU JIT](../README.md#run) is enabled by default on supported hosts. Set `CPU_JIT=0` to disable it. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
 
 On Apple Silicon, use native arm64 Python and the Xcode command line tools with `xcrun llvm-profdata`. Set `WORKERS` to the Mac’s CPU count or omit it. Keep the same host and math backend when comparing trace hashes. Small differences in value predictions can break search ties across machines.
 
@@ -115,14 +115,14 @@ To overlap a 10M-frame round with training, add `--pipeline-episodes 64` to `BIK
 The default search uses 16 visits with 48 frames of lookahead. This faster option keeps all 16 visits, uses 32 frames for most races and restores 48 for the A5, B3 and B5 finals.
 
 ```sh
-make bike-selfplay BIKE_HOST="$(tailscale ip -4)" BIKE_PLAY=build/mixed BIKE_PGO=1 NROM_JIT=1 \
+make bike-selfplay BIKE_HOST="$(tailscale ip -4)" BIKE_PLAY=build/mixed BIKE_PGO=1 \
   BIKE_ARGS="--frames 10000000 --pipeline-episodes 64 --search-depth 2 --deep-finals A5 B3 B5"
 ```
 
 On each extra machine, join at any time. Set `WORKERS` to limit the number of local processes. The default uses all cores.
 
 ```sh
-make bike-join BIKE_HOST=tinytim BIKE_PGO=1 NROM_JIT=1
+make bike-join BIKE_HOST=tinytim BIKE_PGO=1
 ```
 
 With GCC on Linux or Apple Clang on macOS, add `BIKE_PGO=1` to either training or joining. The first launch profiles FCEUmm on all ten courses, recompiles the core and checks the search outputs. It stores the optimized extension in `BUILD/bike-pgo`. Run `make bike-pgo` ahead of time to exclude compilation from startup.

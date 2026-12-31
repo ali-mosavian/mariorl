@@ -17,7 +17,7 @@ public:
 
     bool capture_rgb = true;
 
-    bool nrom_jit_active() const;
+    bool jit_active() const;
     py::bytes search_state();
     void load_search_state(const py::bytes &snapshot);
     const uint8_t *ram_data() const { return game_->ram; }

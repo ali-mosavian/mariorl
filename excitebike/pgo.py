@@ -16,6 +16,8 @@ from tempfile import TemporaryDirectory
 
 
 def exercise() -> None:
+    from mario_single_env import cpu_jit
+
     from .game import COURSES
     from .game import Race
     from .game import buttons
@@ -26,8 +28,8 @@ def exercise() -> None:
     trace = hashlib.sha256()
     for mode, track in COURSES:
         env = start(mode, track)
-        if os.getenv("NROM_JIT") == "1" and not env.nrom_jit_active:
-            raise RuntimeError("The requested NROM JIT was unavailable")
+        if cpu_jit and not env.jit_active:
+            raise RuntimeError("The requested CPU JIT was unavailable")
         race = Race(env, render=True)
         for _ in range(3):
             action, branches = search(env, rng)
@@ -78,8 +80,10 @@ def optimize(out: Path, workers: int) -> None:
     out.mkdir(parents=True, exist_ok=True)
     name = "mario_single_env" + sysconfig.get_config_var("EXT_SUFFIX")
     binary = out / name
-    stamp = out / ".nrom-jit"
-    mode = str(int(os.getenv("NROM_JIT") == "1"))
+    stamp = out / ".cpu-jit"
+    mode = subprocess.check_output(
+        ["make", "--no-print-directory", "-sC", str(wrapper), f"PYTHON_CMD={sys.executable}", "jit-mode"], text=True
+    ).strip()
     deps = [Path(__file__), wrapper / "Makefile", core / "Makefile.common"]
     for folder in (wrapper / "src", core / "src"):
         deps.extend(p for p in folder.rglob("*") if p.suffix in (".h", ".cpp", ".c"))

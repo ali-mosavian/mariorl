@@ -171,8 +171,8 @@ void MarioSingleEnv::warm_up(const int world, const int level) {
     emulate_frame(0);
 }
 
-bool MarioSingleEnv::nrom_jit_active() const {
-#ifdef FCEU_NROM_JIT
+bool MarioSingleEnv::jit_active() const {
+#ifdef FCEU_CPU_JIT
     return instance_.ctx->jit != nullptr;
 #else
     return false;

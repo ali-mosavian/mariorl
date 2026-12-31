@@ -12,6 +12,8 @@ PY_INCLUDES := -I$(PYBIND11_INCLUDE) -I$(PYTHON_INCLUDE)
 
 # On macOS, don't link Python directly
 UNAME_S := $(shell uname -s)
+JIT_HOST := $(and $(filter Linux Darwin,$(UNAME_S)),$(filter x86_64 aarch64 arm64,$(shell uname -m)))
+CPU_JIT ?= $(or $(NROM_JIT),$(if $(JIT_HOST),1,0))
 ifeq ($(UNAME_S),Linux)
     CFLAGS += -flto=1 -fno-semantic-interposition -fvisibility=hidden
 endif
@@ -46,19 +48,22 @@ SINGLE_MARIO_CPP_OBJS := \
 
 vpath %.c $(sort $(dir $(ALL_C_SOURCES)))
 
-.PHONY: all single_mario clean rebuild
+.PHONY: all single_mario clean rebuild jit-mode
 
 all: single_mario
 
 single_mario: $(SINGLE_MARIO_TARGET)
 
+jit-mode:
+	@echo $(CPU_JIT)
+
 # The JIT changes the shared context layout in both C and C++.
-MODE_STAMP := $(BUILD_DIR)/.nrom-jit-$(if $(filter 1,$(NROM_JIT)),1,0)
+MODE_STAMP := $(BUILD_DIR)/.cpu-jit-$(CPU_JIT)
 $(MODE_STAMP): | $(BUILD_DIR)
-	rm -f $(BUILD_DIR)/.nrom-jit-0 $(BUILD_DIR)/.nrom-jit-1
+	rm -f $(BUILD_DIR)/.cpu-jit-0 $(BUILD_DIR)/.cpu-jit-1
 	touch $@
 
-$(SINGLE_MARIO_CPP_OBJS) $(CORE_OBJS): $(MODE_STAMP) Makefile
+$(SINGLE_MARIO_CPP_OBJS) $(CORE_OBJS): $(MODE_STAMP) Makefile ../libretro-fceumm/Makefile.common
 -include $(SINGLE_MARIO_CPP_OBJS:.o=.d) $(CORE_OBJS:.o=.d)
 
 $(SINGLE_MARIO_CPP_OBJS): | $(BUILD_DIR)

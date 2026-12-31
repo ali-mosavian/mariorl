@@ -8,6 +8,11 @@ void bind(py::module_ &m, py::class_<MarioSingleEnv> &console);
 void bind_meter(uint64_t *data);
 
 PYBIND11_MODULE(mario_single_env, m) {
+#ifdef FCEU_CPU_JIT
+    m.attr("cpu_jit") = true;
+#else
+    m.attr("cpu_jit") = false;
+#endif
     m.def("measure", [module = m](py::array_t<uint64_t, py::array::c_style> counter) {
         if (counter.size() != 4 || !counter.writeable() || reinterpret_cast<uintptr_t>(counter.data()) % alignof(uint64_t))
             throw std::invalid_argument("Expected four aligned writable counters");
@@ -22,7 +27,8 @@ PYBIND11_MODULE(mario_single_env, m) {
         .def("step_raw", &MarioSingleEnv::emulate_frame)
         .def("step_raw_render", &MarioSingleEnv::emulate_frame_render)
         .def_readwrite("capture_rgb", &MarioSingleEnv::capture_rgb)
-        .def_property_readonly("nrom_jit_active", &MarioSingleEnv::nrom_jit_active)
+        .def_property_readonly("jit_active", &MarioSingleEnv::jit_active)
+        .def_property_readonly("nrom_jit_active", &MarioSingleEnv::jit_active)
         .def("search_state", &MarioSingleEnv::search_state)
         .def("ram_buffer", &MarioSingleEnv::ram_buffer)
         .def("cartridge_ram", &MarioSingleEnv::cartridge_ram)

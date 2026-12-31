@@ -6,6 +6,8 @@ The [Excitebike experiment](excitebike/README.md) uses the same emulator and cou
 
 The [Super Mario Bros. 3 experiment](smb3/README.md) learns World 1 from power-on search and distributed self-play.
 
+The native build enables the FCEUmm CPU JIT on x86-64 and arm64 Linux and macOS. Mario, Mario 3 and Excitebike all use it. Other cartridges use the interpreter if their memory mapping or timing hooks require it. Use `make native CPU_JIT=0` for an interpreter build.
+
 ## Run
 
 Use Linux with Git, Make, GCC, G++, uv and a local copy of the NES ROM. The measured setup uses CUDA for training and one CPU worker per hardware thread for FCEUmm. The fork is pinned by the submodule. No saved routes or weights are required.

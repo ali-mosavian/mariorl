@@ -2,6 +2,7 @@
 
 import os
 
+import mario_single_env as native
 import numpy as np
 import pytest
 from mario_single_env import MarioSingleEnv
@@ -11,7 +12,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM
 
 def test_search_rewinds_match_uninterrupted_rendering_including_mapped_ram() -> None:
     rendered, search = (MarioSingleEnv(os.environ["SMB3_ROM"]) for _ in range(2))
-    assert not search.nrom_jit_active
+    assert search.jit_active == rendered.jit_active == native.cpu_jit
     # From power-on through the first map, stage entry, a collision and return to the map.
     inputs = bytearray(1440)
     inputs[120] = inputs[240] = 8
@@ -27,6 +28,7 @@ def test_search_rewinds_match_uninterrupted_rendering_including_mapped_ram() -> 
                 search.step_raw(131)
             search.load_state(saved)
             np.testing.assert_array_equal(search.save_state(), rendered.save_state())
+            assert search.jit_active == rendered.jit_active == native.cpu_jit
             layout = search.cartridge_ram()
             assert isinstance(layout, bytes)
             assert len(layout) == 8192
