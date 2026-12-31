@@ -5,13 +5,14 @@ from __future__ import annotations
 from functools import cache
 
 from mario_single_env import MarioSingleEnv as Game
+from mario_single_env import mario as native
 
 from mario_rl.rom import checked_rom
 
 type Level = tuple[int, int]
 LEVELS = tuple((w, s) for w in range(1, 9) for s in range(1, 5))
-BUTTONS = (0, 128, 129, 130, 131, 1, 64, 32)
-FRAME_SKIP = 4
+BUTTONS = native.buttons
+FRAME_SKIP = native.frame_skip
 ROM_SHA256 = "ec299b990e8bfee8ba46e3f61d63b2e1ae5b8a2e431de84e2e4bbd692dc53586"
 
 
@@ -70,7 +71,7 @@ def position(env: Game) -> int:
 
 def terminal(env: Game) -> bool:
     # In a power-on game the binding's done property only checks for game over.
-    return env.flag_get or env.is_dead or env.is_dying
+    return native.terminal(env)
 
 
 def confirm_finish(env: Game, level: Level, render: bool) -> tuple[bool, str, int]:
@@ -101,11 +102,4 @@ def idle(env: Game, delay: int, render: bool = False) -> bool:
 
 
 def advance(env: Game, action: int, render: bool = False) -> bool:
-    # A transient flag or death can end a decision before the fourth frame.
-    step = env.step_raw_render if render else env.step_raw
-    buttons = BUTTONS[action]
-    for _ in range(FRAME_SKIP):
-        step(buttons)
-        if terminal(env):
-            return True
-    return False
+    return native.advance(env, action, render)

@@ -85,10 +85,18 @@ class Trace:
         self.offsets.append(len(self.actions))
         return len(self.parents) - 1
 
+    def append(self, actions: bytes, ram: bytes | memoryview) -> None:
+        self.ram.extend(ram)
+        self.actions.extend(actions)
+        self.offsets[-1] += len(actions)
+
+    def segment(self, parent: int, start: Snapshot, actions: bytes, ram: bytes) -> int:
+        edge = self.edge(parent, start)
+        self.append(actions, ram)
+        return edge
+
     def step(self, env: Game, ram: np.ndarray, action: int) -> bool:
-        self.ram.extend(memoryview(ram))
-        self.actions.append(action)
-        self.offsets[-1] += 1
+        self.append(bytes([action]), memoryview(ram))
         return advance(env, action) or (env.world, env.stage) != self.level
 
     def finish(self, edge: int, start: Snapshot, end: Snapshot, score: float) -> None:

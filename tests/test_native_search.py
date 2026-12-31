@@ -2,6 +2,7 @@
 
 import os
 import random
+from pathlib import Path
 from typing import Never
 
 import numpy as np
@@ -10,6 +11,12 @@ from mario_single_env import MarioSingleEnv
 
 from excitebike import game as bike
 from excitebike.search import search
+from mario_rl import game as mario
+from mario_rl.routes import Route
+from mario_rl.routes import grow
+from mario_rl.search import plan_chunk
+from mario_rl.trajectories import Snapshot
+from mario_rl.trajectories import Trace
 from smb3 import game as smb3
 from smb3.overworld import boot
 from smb3.overworld import enter
@@ -46,6 +53,27 @@ def test_an_interrupted_expansion_must_not_advance_the_live_rider() -> None:
     with pytest.raises(RuntimeError, match="interrupted"):
         search(env, Interrupted(42), 48)
     np.testing.assert_array_equal(env.save_state(), root)
+
+
+@pytest.mark.skipif(not os.environ.get("MARIO_ROM"), reason="MARIO_ROM not set")
+@pytest.mark.parametrize("repair", (False, True))
+def test_native_mario_search_retains_rollout_steps_and_visits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repair: bool
+) -> None:
+    level = (1, 2 if repair else 1)
+    env = mario.start(level)
+    root = Snapshot.take(env, b"", level)
+    trace = Trace(tmp_path / "tree.npz", level, 0)
+    monkeypatch.setattr(MarioSingleEnv, "step_raw", python_frame)
+    if repair:
+        chosen = grow(env, trace, root, Route.ESCAPE, 314, 53, 36)
+        assert len(chosen.actions) == 111
+        assert (len(trace.leaves), len(trace.actions)) == (53, 912)
+    else:
+        chosen = plan_chunk(env, trace, root, 314, 0)
+        assert chosen is not None and chosen.actions == bytes([5] * 5 + [3] * 4 + [4])
+        assert (len(trace.leaves), len(trace.actions)) == (16, 378)
+    trace.save()
 
 
 @pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")

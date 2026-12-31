@@ -5,6 +5,10 @@ namespace bike {
 void bind(py::module_ &m, py::class_<MarioSingleEnv> &console);
 }
 
+namespace mario {
+void bind(py::module_ &m);
+}
+
 namespace smb3 {
 void bind(py::module_ &m);
 }
@@ -49,6 +53,7 @@ PYBIND11_MODULE(mario_single_env, m) {
         .def_property_readonly("is_dying", &MarioSingleEnv::is_dying)
         .def_property_readonly("flag_get", &MarioSingleEnv::flag_get);
     bike::bind(m, console);
+    mario::bind(m);
     smb3::bind(m);
 #if defined(__AVX512F__)
     inference::bind(m);

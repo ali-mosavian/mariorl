@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Iterator
 from enum import IntEnum
 
-import numpy as np
+from mario_single_env import mario as native
 
 from .game import LEVELS
 from .game import Game
@@ -15,9 +16,7 @@ from .game import advance
 from .game import position
 from .game import power_on
 from .game import start
-from .search import Node
 from .search import burst
-from .search import pipe_entrance
 from .trajectories import Snapshot
 from .trajectories import Trace
 
@@ -145,11 +144,8 @@ def progress(level: Level, s: Snapshot, route: Route) -> float:
     return x
 
 
-def expand(env: Game, trace: Trace, n: Node, rng: random.Random, route: Route) -> Node:
-    env.load_state(n.snap.state)
+def route_inputs(env: Game, level: Level, rng: random.Random, route: Route, previous: int) -> Iterator[int]:
     ram = env.ram_buffer()
-    actions = bytearray(n.snap.actions)
-    level = trace.level
     castle = level in ((4, 4), (7, 4), (8, 4))
     technical = castle and (route > Route.LEGACY_CLOCK or ram[0x74E] != 0)
     match route:
@@ -161,13 +157,12 @@ def expand(env: Game, trace: Trace, n: Node, rng: random.Random, route: Route) -
             length = rng.randint(4, 11)
         case _:
             length = rng.randint(2, 9) if technical else rng.randint(4, 13)
-    edge = trace.edge(n.edge, n.snap)
     action = repeat = 0
     for i in range(length + 72):
         if i >= length and env.player_state == 8:
             break
         if not repeat:
-            action, repeat = burst(ram, rng, actions[-1] if actions else 0)
+            action, repeat = burst(ram, rng, previous)
             if technical and route != Route.MAZE and (route < Route.PIPE or ram[0x74E] != 0) and rng.random() < 0.33:
                 action = rng.choice((1, 0, 6, 6, 3, 3, 3, 2, 2, 2, 5))
                 repeat = rng.randint(1, 6)
@@ -177,7 +172,7 @@ def expand(env: Game, trace: Trace, n: Node, rng: random.Random, route: Route) -
         if route >= Route.SWIM and ram[0x74E] == 0:
             swim = env.y_pos < 205 if route == Route.SWIM else env.y_pos < 195 and (x < 560 or x > 830)
             if swim and rng.random() < 0.3:
-                button = 3 if actions[-1] in (2, 4, 5) else 4
+                button = 3 if previous in (2, 4, 5) else 4
         if level == (4, 2) and route == Route.EXIT and x > 2910 and rng.random() < 0.35:
             action = button = 3
             repeat = rng.randint(1, 8)
@@ -189,7 +184,7 @@ def expand(env: Game, trace: Trace, n: Node, rng: random.Random, route: Route) -
                 action = button = 6
                 repeat = rng.randint(2, 8)
         if level == (8, 4):
-            pipe = pipe_entrance(env, ram) or (
+            pipe = native.pipe_entrance(env) or (
                 route >= Route.PIPE and 3640 <= x <= 3660 and env.y_pos >= 154 and ram[0x1D] == 0
             )
             if pipe and rng.random() < 0.9 and (route <= Route.LEGACY_CLOCK or x > 2260 or ram[0x750] == 0xE5):
@@ -200,36 +195,8 @@ def expand(env: Game, trace: Trace, n: Node, rng: random.Random, route: Route) -
                 repeat = rng.randint(1, 5)
         if env.player_state != 8:
             button = 0
-        actions.append(button)
-        if trace.step(env, ram, button):
-            break
-    child = Node(Snapshot.take(env, bytes(actions), level), edge, n)
-    n.children[len(n.children)] = child
-    return child
-
-
-def select(node: Node, route: Route) -> Node:
-    while node.children:
-        width = int(math.log2(node.visits))
-        if route == Route.ESCAPE:
-            width = min(20, 1 + width)
-            penalty = 0.25
-        else:
-            width = min(48, 2 + width + int(math.sqrt(node.stale) / 4))
-            penalty = 0.33
-        if len(node.children) < width:
-            break
-        active = [c for c in node.children.values() if not c.snap.done]
-        if not active:
-            break
-        log_n = np.log(node.visits)
-
-        def value(child: Node, log_n: float = log_n, penalty: float = penalty) -> float:
-            ucb = child.mean + 5.5 * float(np.sqrt(log_n / child.visits))
-            return 0.8 * child.peak + 0.2 * ucb - penalty * math.log1p(child.stale)
-
-        node = max(active, key=value)
-    return node
+        yield button
+        previous = button
 
 
 def can_resume(env: Game, route: Route) -> bool:
@@ -238,34 +205,21 @@ def can_resume(env: Game, route: Route) -> bool:
 
 def grow(env: Game, trace: Trace, anchor: Snapshot, route: Route, seed: int, budget: int, scale: int) -> Snapshot:
     rng = random.Random(seed)
-    root = Node(anchor, trace.root(anchor))
-    best = anchor
-    peak = progress(trace.level, anchor, route) if route <= Route.LEGACY_CLOCK else -1
-    for _ in range(budget):
-        node = select(root, route)
-        for _ in range(2):
-            node = expand(env, trace, node, rng, route)
-            s = node.snap
-            score = progress(trace.level, s, route)
-            if route <= Route.LEGACY_CLOCK:
-                if not s.done and score > peak and (route == Route.LEGACY_CLOCK or can_resume(env, route)):
-                    peak, best = score, s
-            else:
-                metric = s.x if route < Route.PIPE else (score - 220 * s.done) / scale
-                if metric > peak:
-                    peak, best = metric, s
-            if s.done:
-                break
-        value = score / scale
-        if s.won:
-            value = 600.0
-        elif s.done:
-            value = progress(trace.level, node.parent.snap, route) / scale - 0.85
-        node.backup(value)
-        trace.finish(node.edge, anchor, s, value)
-        if s.won:
-            return s
-    return best
+
+    def moves(start: Snapshot) -> Iterator[int]:
+        return route_inputs(env, trace.level, rng, route, start.actions[-1] if start.actions else 0)
+
+    def score(end: Snapshot) -> float:
+        return progress(trace.level, end, route)
+
+    def merit(end: Snapshot, value: float) -> float:
+        if route <= Route.LEGACY_CLOCK:
+            eligible = not end.done and (route == Route.LEGACY_CLOCK or can_resume(env, route))
+            return value if eligible else -math.inf
+        return end.x if route < Route.PIPE else (value - 220 * end.done) / scale
+
+    peak = score(anchor) if route <= Route.LEGACY_CLOCK else -1
+    return native.repair(env, trace, anchor, moves, score, merit, route == Route.ESCAPE, budget, scale, peak)
 
 
 def rescue(level: Level, trace: Trace) -> bytes:

@@ -66,3 +66,19 @@ def test_long_search_dropped_shared_prefixes_from_training_after_revisiting_a_br
         assert sum(lengths) > len(data["actions"])
         assert np.all(data["past"][data["parent"] < 0] == before[-1])
         np.testing.assert_array_equal(data["span"], lengths)
+
+
+def test_counting_a_cached_rollout_as_an_expansion_changed_the_last_visit_to_a_death(tmp_path: Path) -> None:
+    class Wait:
+        @staticmethod
+        def action(ram: np.ndarray, actions: bytes) -> int:
+            return 0
+
+    level = (4, 4)
+    env = start(level)
+    root = Snapshot.take(env, b"", level)
+    tree = Trace(tmp_path / "suffix.npz", level, 0)
+    plan_chunk(env, tree, root, 324, 0, Wait())
+    assert len(tree.outcomes) == SIMULATIONS
+    assert tree.outcomes[-1] == Result.CUTOFF
+    assert tree.leaves.count(tree.leaves[0]) == 3

@@ -41,6 +41,7 @@ ALL_C_SOURCES := $(filter-out $(CORE_DIR)/drivers/libretro/libretro.c $(CORE_DIR
 # Build object files in build/core/ to avoid collisions
 CORE_OBJS := $(patsubst %.c,$(BUILD_DIR)/core/%.o,$(notdir $(ALL_C_SOURCES)))
 SINGLE_MARIO_CPP_OBJS := \
+	$(BUILD_DIR)/mario.o \
 	$(BUILD_DIR)/smb3.o \
 	$(BUILD_DIR)/bike.o \
 	$(BUILD_DIR)/fceumm_interface.o \
