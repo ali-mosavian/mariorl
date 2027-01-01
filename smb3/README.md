@@ -41,6 +41,12 @@ python -m smb3.pretrain --source replay --out updated --actor fitted/policy.pt -
 
 Run the first command once per host with its own shard number and output directory. Merge on the learner. The learner checks the collection checkpoint against each plan and carries forward verified examples from `experts.npz`. Use a new seed, the updated model and its expert directory for the next round. Policy-only evaluation has a separate frame counter.
 
+## Time bonus
+
+Add `--time-bonus 0.001` to an actor survey to award 1 plus 0.001 per timer unit left on each verified clear. A death gives −1. A stall or cutoff gives zero. The game can convert the clock to points before the exit, so search and independent rendered replay record the clock at the start of the clear.
+
+MCTS compares winning branches within the simulation budget. Positive rollout scores are divided by the maximum possible win return for that start to fit the bounded value head. The distributed [training recipe](../recipes/smb3/README.md) records the unscaled returns.
+
 ## Timed collection
 
 Use the same future Unix timestamp and duration on every machine. Assign disjoint offsets, for example 0, 32 and 48 for 32, 16 and 8 workers. Start the processes early enough to load the maps and workers before the clock starts.

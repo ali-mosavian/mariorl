@@ -15,6 +15,7 @@ from .observation import Scene
 from .observation import observe
 from .overworld import Course
 from .overworld import finish
+from .rewards import TimeBonus
 from .scenarios import perturb
 from .search import SIMULATIONS
 from .search import Guide
@@ -57,11 +58,14 @@ def search(
     mistake: int | None = None,
     navigator: Navigator | None = None,
     opening: bytes = b"",
+    bonus: TimeBonus | None = None,
 ) -> bytes:
     if opening and (not teacher or len(opening) >= budget or len(opening) % FRAME_SKIP):
         raise ValueError("A resumed search needs a complete, nonterminal teacher prefix")
     if navigator and (not teacher or actor is not None):
         raise ValueError("Room navigation is for the imitation teacher")
+    if teacher and bonus is not None:
+        raise ValueError("Time rewards require a first-life run")
     if mistake is not None and (actor is None or teacher or mistake < 1):
         raise ValueError("A forced mistake needs a positive decision index in guided self-play")
     interrupt = budget if mistake is None else min(budget, mistake * FRAME_SKIP)
@@ -93,7 +97,16 @@ def search(
             continue
         focus = navigator.focus(game, anchor.scene) if navigator else None
         choice = plan(
-            game, course, pads[-1] if pads else 0, rng, trace, actor, simulations, stalled=stalled, focus=focus
+            game,
+            course,
+            pads[-1] if pads else 0,
+            rng,
+            trace,
+            actor,
+            simulations,
+            stalled=stalled,
+            focus=focus,
+            bonus=bonus,
         )
         moving = (
             advanced(anchor.scene, choice.scene)
@@ -120,10 +133,12 @@ def search(
         if game.signal() or len(pads) >= budget or stalled >= 18:
             break
         anchors.append(anchor)
+    if bonus is not None:
+        bonus.observe(game.ram)
     return bytes(pads)
 
 
-def play_inputs(game: Console, inputs: bytes) -> bytes:
+def play_inputs(game: Console, inputs: bytes, *, bonus: TimeBonus | None = None) -> bytes:
     live = bytearray()
     previous = 0
     for i in range(0, len(inputs), FRAME_SKIP):
@@ -135,15 +150,19 @@ def play_inputs(game: Console, inputs: bytes) -> bytes:
             raise RuntimeError("Controller changed inside a decision")
         state = observe(game, previous)
         elapsed = game.hold(pad, n)
+        if bonus is not None:
+            bonus.observe(game.ram)
         record(live, state, pad, elapsed)
         previous = pad
     return bytes(live)
 
 
-def verify(start: bytes, course: Course, inputs: bytes, expected: np.ndarray) -> tuple[bool, bytes, bytes]:
+def verify(
+    start: bytes, course: Course, inputs: bytes, expected: np.ndarray, *, bonus: TimeBonus | None = None
+) -> tuple[bool, bytes, bytes]:
     game = Console(render=True)
     game.load(start)
-    live = play_inputs(game, inputs)
+    live = play_inputs(game, inputs, bonus=bonus)
     if not np.array_equal(game.save(), expected):
         raise ReplayMismatch(f"Rendered replay diverged on {course.name}")
     won, extra = finish(game, course)

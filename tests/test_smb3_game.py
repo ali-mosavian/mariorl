@@ -192,3 +192,20 @@ def test_wand_pickup_cannot_be_mistaken_for_a_stall_during_the_king_sequence(boa
     assert game.signal() == Signal.EXIT
     won, _ = finish(game, Course(1, (12, 8), 0xC9))
     assert won and game.world == 2
+
+
+def test_clock_was_already_cashed_in_by_the_time_exit_was_signalled() -> None:
+    from smb3.atlas import starts
+    from smb3.rewards import TimeBonus
+    from smb3.rewards import timer
+
+    stage = next(s for s in starts((8,)) if s.course.name == "8-castle")
+    game = Console(render=True)
+    game.load(stage.state)
+    bonus = TimeBonus(timer(game.ram), 0.001)
+    for pad in replay_buttons("time"):
+        game.step(pad)
+        bonus.observe(game.ram)
+    assert game.signal() == Signal.EXIT and timer(game.ram) == 0
+    assert finish(game, stage.course)[0]
+    assert bonus.stopped == 230

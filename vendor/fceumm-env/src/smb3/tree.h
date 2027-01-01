@@ -80,16 +80,21 @@ class Tree {
         if (guided) prior[0] += 0.5;
     }
 
-    template <class Game> auto run(Game &game, int budget, int stalled) {
+    template <class Game> auto run(Game &game, int budget, int stalled, bool rank_wins) {
         if (budget <= 0) throw std::invalid_argument("Search needs a positive simulation budget");
         std::vector<Trial> trials;
+        int winner = -1;
         bool follow = false;
         for (int i = 0; i < budget; ++i) {
             bool preview = guided && i == 0;
             auto &trial = trials.emplace_back(simulate(game, preview));
-            if (trial.win) return game.choose(trial, true, counts);
+            if (trial.win) {
+                if (!rank_wins) return game.choose(trial, true, counts);
+                if (winner < 0 || trial.score > trials[winner].score) winner = i;
+            }
             if (preview) follow = !trial.path.leaf().terminal && (stalled < depth || !trial.stalled);
         }
+        if (winner >= 0) return game.choose(trials[winner], true, counts);
         if (follow) {
             counts.follow = true;
             return game.choose(trials.front(), false, counts);

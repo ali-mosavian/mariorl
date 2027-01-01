@@ -20,6 +20,8 @@ from .observation import Scene
 from .observation import observe
 from .overworld import Course
 from .overworld import finish
+from .rewards import TimeBonus
+from .rewards import finish_time
 from .traces import Trace
 
 DEPTH = native.depth
@@ -40,6 +42,7 @@ class Node:
     pads: bytes = b""
     terminal: Result | None = None
     estimate: float | None = None
+    time_left: int | None = None
 
 
 def progress(start: Scene, end: Scene) -> float:
@@ -97,6 +100,11 @@ class Rollouts:
     trace: Trace
     actor: Guide | None
     focus: Focus | None
+    bonus: TimeBonus | None = None
+
+    @property
+    def rank_wins(self) -> bool:
+        return self.bonus is not None
 
     @property
     def stride(self) -> int:
@@ -111,6 +119,8 @@ class Rollouts:
     def edge(self, parent: Node, data: bytes, pads: bytes, signal: Signal) -> Node:
         # Keep the pre-transition state. Confirming a clear can run several hundred frames ahead.
         node = Node(self.game.save(), Scene.read(self.game), pads[-1], self.trace.edge(parent.edge, data), pads)
+        if self.bonus is not None:
+            node.time_left = finish_time(self.game.ram, parent.time_left)
         match signal:
             case Signal.DEATH:
                 node.terminal = Result.DEATH
@@ -124,6 +134,8 @@ class Rollouts:
             leaf.estimate = self.actor.value(observe(self.game, leaf.previous))
             self.trace.counts["values"] += 1
         outcome, score = evaluate(root.scene, leaf, self.focus)
+        if self.bonus is not None:
+            score = self.bonus.target(outcome, score, leaf.time_left)
         self.trace.visit(leaf.edge, outcome, score)
         return score, outcome == Result.WIN, outcome == Result.STALL
 
@@ -139,9 +151,13 @@ def plan(
     *,
     stalled: int = 0,
     focus: Focus | None = None,
+    bonus: TimeBonus | None = None,
 ) -> Choice:
     root = Node(game.save(), Scene.read(game), previous)
-    rollouts = Rollouts(game, course, rng, trace, actor, focus)
+    if bonus is not None:
+        bonus.observe(game.ram)
+        root.time_left = bonus.stopped
+    rollouts = Rollouts(game, course, rng, trace, actor, focus, bonus)
     node, segments, safe, counts = game.planner.plan(game.render, root, rollouts, simulations, stalled)
     trace.counts.update(counts)
     return Choice(b"".join(segments), node.snapshot, node.scene, safe)

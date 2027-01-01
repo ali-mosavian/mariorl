@@ -213,12 +213,14 @@ def test_one_bad_replay_stopped_a_worker_and_lost_the_whole_hosts_manifest(
     verify = collect.verify
     calls = 0
 
-    def diverge_once(start: bytes, course: Course, inputs: bytes, expected: np.ndarray) -> tuple[bool, bytes, bytes]:
+    def diverge_once(
+        start: bytes, course: Course, inputs: bytes, expected: np.ndarray, **options: object
+    ) -> tuple[bool, bytes, bytes]:
         nonlocal calls
         calls += 1
         if calls == 1:
             expected[0] ^= 1
-        return verify(start, course, inputs, expected)
+        return verify(start, course, inputs, expected, **options)
 
     def two_attempts(*args: object) -> dict | None:
         return attempt(*args) if calls < 2 else None

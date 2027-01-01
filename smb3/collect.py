@@ -17,6 +17,8 @@ from .game import Console
 from .game import Signal
 from .navigation import Navigator
 from .overworld import Course
+from .rewards import TimeBonus
+from .rewards import timer
 from .search import SIMULATIONS
 from .search import Guide
 from .traces import Trace
@@ -40,6 +42,7 @@ class Trial:
     budget: int = LIMIT
     simulations: int = SIMULATIONS
     mistake: int | None = None
+    time_bonus: float = 0.0
 
 
 def collect(
@@ -54,6 +57,7 @@ def collect(
 ) -> tuple[dict, bytes]:
     game = Console()
     game.load(start.state)
+    bonus = TimeBonus(timer(game.ram), trial.time_bonus) if trial.time_bonus else None
     if game.hold(0, trial.delay) != trial.delay or game.signal():
         raise RuntimeError(f"Lost control before the start of {start.course.name}")
     initial = game.save().tobytes()
@@ -72,8 +76,12 @@ def collect(
         navigator=navigator,
         opening=opening,
         mistake=trial.mistake,
+        bonus=bonus,
     )
-    won, extra, live = verify(initial, start.course, pads, game.save())
+    replay = TimeBonus(bonus.initial, bonus.rate) if bonus is not None else None
+    won, extra, live = verify(initial, start.course, pads, game.save(), bonus=replay)
+    if won and bonus is not None and replay is not None and replay.stopped != bonus.stopped:
+        raise RuntimeError(f"Finish time changed in replay on {start.course.name}")
     if not won and game.signal() == Signal.EXIT:
         raise RuntimeError(f"Unconfirmed finish in {start.course.name}")
     if won:
@@ -84,7 +92,10 @@ def collect(
         result = Result.CUTOFF
     else:
         result = Result.STALL
-    return package(start, trial, trace, result, live, len(extra))
+    row, data = package(start, trial, trace, result, live, len(extra))
+    if replay is not None:
+        row.update(replay.report(result))
+    return row, data
 
 
 def package(

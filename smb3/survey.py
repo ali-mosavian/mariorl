@@ -46,6 +46,8 @@ class Settings:
     navigate: bool = False
     limit: int = LIMIT
     detours: bool = False
+    time_bonus: float = 0.0
+    standard_first: bool = False
 
 
 def partition(total: int, weights: list[int], shares: list[int]) -> list[list[tuple[int, int]]]:
@@ -78,7 +80,7 @@ def attempt(
     guide: Guide | None = None,
     mistake: int | None = None,
 ) -> dict | None:
-    trial = Trial(key, settings.seed + key, delay, settings.limit, settings.simulations, mistake)
+    trial = Trial(key, settings.seed + key, delay, settings.limit, settings.simulations, mistake, settings.time_bonus)
     trace = Trace()
     before, rendered = budget.used, budget.rendered
     interrupted = False
@@ -125,8 +127,12 @@ def sample(
         key = index + len(rows) * settings.courses
         if guide is None:
             delay, mistake = CHECK[variation % len(CHECK)], None
+        elif settings.standard_first and not rows:
+            delay, mistake = 0, None
         else:
-            delay, mistake = training_start(len(rows), settings.seed, settings.seed + key)
+            delay, mistake = training_start(
+                len(rows) - int(settings.standard_first), settings.seed, settings.seed + key
+            )
         row = attempt(
             start, key, delay, settings, out, budget, opening if not rows else b"", guide=guide, mistake=mistake
         )
@@ -161,6 +167,7 @@ def survey(run: Run, args: argparse.Namespace) -> None:
         args.navigate or args.detours,
         args.limit,
         args.detours,
+        args.time_bonus,
     )
     openings = json.loads(args.openings.read_text()) if args.openings else {}
     plan = dict(frames=args.frames, setup=setup, weights=weights, shares=shares, settings=asdict(settings))
@@ -211,6 +218,9 @@ def main() -> None:
     parser.add_argument("--shares", type=int, nargs="+", default=[1])
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--weights", type=Path)
+    parser.add_argument(
+        "--time-bonus", type=float, default=0.0, help="Reward for each remaining clock tick on a verified self-play win"
+    )
     parser.add_argument("--actor", type=Path, help="Frozen policy and value model for first-life self-play")
     parser.add_argument("--openings", type=Path)
     parser.add_argument("--limit", type=int, default=LIMIT, help="Maximum live frames per attempted route")
@@ -220,6 +230,8 @@ def main() -> None:
     parser.add_argument("--navigate", action="store_true", help="Explore locally and target map entrances")
     parser.add_argument("--detours", action="store_true", help="Guide navigation around walls with a distance field")
     args = parser.parse_args()
+    if args.time_bonus and (not args.actor or args.time_bonus < 0):
+        parser.error("--time-bonus needs a positive rate and --actor")
     if args.actor and (args.openings or args.navigate or args.detours):
         parser.error("Self-play cannot use teacher openings or navigation")
     if not 0 <= args.shard < len(args.shares) or min(args.workers, args.simulations, args.plans, args.limit) <= 0:
