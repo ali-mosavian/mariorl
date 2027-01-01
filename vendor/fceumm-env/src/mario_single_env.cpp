@@ -186,7 +186,7 @@ py::bytes MarioSingleEnv::search_state() {
         // A zero prefix distinguishes private snapshots from FCS files.
         save_buf_[0] = 0;
         auto size = FCEUSS_SaveFrame(instance_.ctx, save_buf_.data() + 1, save_buf_.size() - 1);
-        if (!size) throw std::runtime_error("Invalidated NROM frame layout");
+        if (!size) throw std::runtime_error("Invalidated frame layout");
         return py::bytes(reinterpret_cast<char *>(save_buf_.data()), size + 1);
     }
 #endif
@@ -202,7 +202,7 @@ void MarioSingleEnv::load_search_state(const py::bytes &state) {
 #ifdef FCEU_FRAME_LAYOUT
     if (size && data[0] == 0) {
         if (!FCEUSS_LoadFrame(instance_.ctx, data + 1, size - 1))
-            throw std::invalid_argument("Invalid NROM search snapshot");
+            throw std::invalid_argument("Invalid search snapshot");
     } else
 #endif
     {

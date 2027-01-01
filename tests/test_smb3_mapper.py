@@ -12,6 +12,9 @@ pytestmark = pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM
 
 def test_search_rewinds_match_uninterrupted_rendering_including_mapped_ram() -> None:
     rendered, search = (MarioSingleEnv(os.environ["SMB3_ROM"]) for _ in range(2))
+    # Tagged saves were being serialized at every four-frame search decision.
+    assert search.search_state()[0] == 0
+    assert search.save_state().tobytes().startswith(b"FCS")
     assert search.jit_active == rendered.jit_active == native.cpu_jit
     # From power-on through the first map, stage entry, a collision and return to the map.
     inputs = bytearray(1440)
