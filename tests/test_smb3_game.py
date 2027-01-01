@@ -50,10 +50,22 @@ def test_return_to_map_after_a_collision_is_never_a_clear() -> None:
 
 
 def replay_buttons(name: str = "replay", *, full: bool = False) -> bytes:
-    # Search and exploration inputs recorded from power-on. Each token gives a hex pad and a decimal frame count.
+    # Each token gives a hex pad and a decimal frame count.
     log = Path(__file__).with_name(f"smb3-{name}.txt").read_text()
     log = (log if full else log.partition("\n\n")[0]).split()
     return b"".join(bytes([int(pad, 16)]) * int(n) for pad, n in (token.split("x") for token in log))
+
+
+def test_split_scroll_diverged_in_rendered_replay_despite_identical_cpu_ram() -> None:
+    from smb3.atlas import starts
+
+    start = next(level for level in starts((4,)) if level.course.name == "4-6")
+    inputs = replay_buttons("split-scroll")
+    search, rendered = Console(), Console(render=True)
+    for game in (search, rendered):
+        game.load(start.state)
+        game.replay(inputs)
+    np.testing.assert_array_equal(search.save(), rendered.save())
 
 
 def readings(game: Console, pads: bytes) -> tuple[int, str]:
