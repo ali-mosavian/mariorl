@@ -76,14 +76,35 @@ class Sweeps:
         current = self.reference[name]
         return (current + median(recent)) / 2 if recent else current
 
+    def seed(self, turn: int) -> int:
+        return self.schedule["seed"] + (turn - 1) * self.schedule["stride"]
+
+    def ranked(self, turn: int) -> list[int]:
+        order = list(range(len(self.names)))
+        random.Random(self.seed(turn)).shuffle(order)
+        return sorted(order, key=lambda i: -self.length(self.names[i]))
+
+    def allocation(self, turn: int) -> list[dict]:
+        names = (self.names[i] for i in self.ranked(turn))
+        return [
+            dict(
+                sweep=turn,
+                rank=rank,
+                course=name,
+                policy_frames=self.reference[name],
+                median_recent=median(self.clears[name]) if self.clears[name] else None,
+                ranking_frames=self.length(name),
+                extra=int(rank <= self.extras),
+            )
+            for rank, name in enumerate(names, 1)
+        ]
+
     def assign(self, turn: int) -> tuple[Settings, None, dict]:
         schedule = self.schedule
-        seed = schedule["seed"] + (turn - 1) * schedule["stride"]
+        seed = self.seed(turn)
         n = len(self.names)
         settings = guided(schedule, seed, n)
-        order = list(range(n))
-        random.Random(seed).shuffle(order)
-        ranked = sorted(order, key=lambda i: -self.length(self.names[i]))
+        ranked = self.ranked(turn)
         batch, slot = divmod(turn - 1, 3)
         standard = (0, None)
         variant = training_start(2 * batch + max(0, slot - 1), 1, seed)

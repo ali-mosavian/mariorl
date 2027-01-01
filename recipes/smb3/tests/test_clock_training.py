@@ -175,3 +175,25 @@ def test_clock_tie_but_fewer_frames_only_wins_without_any_timer_regression() -> 
     faster = dict(before["A"], frames=1251)
     assert improves(before, [faster])
     assert not improves(before, [dict(faster, time_left=219)])
+
+
+def test_policy_chart_shows_faster_gameplay_when_the_timer_does_not_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from matplotlib.figure import Figure
+    from time_report import plot
+
+    observed = []
+
+    def capture(figure: Figure, *args: object, **kwargs: object) -> None:
+        for axis in figure.axes:
+            observed.extend((list(line.get_xdata()), list(line.get_ydata())) for line in axis.lines)
+
+    monkeypatch.setattr(Figure, "savefig", capture)
+    values = [
+        dict(millions=x, frames=f, ticks=24316, wins=105, trials=105)
+        for x, f in [(0, 282707), (94, 282647), (205, 282647)]
+    ]
+    plot(tmp_path / "reward.png", [dict(millions=205, standard_reward=1.20, mean_reward=0.1)], values)
+    assert ([0, 94, 205], [0, 60, 60]) in observed
+    assert ([0, 94, 205], [24316, 24316, 24316]) in observed

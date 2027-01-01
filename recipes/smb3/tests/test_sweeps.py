@@ -183,3 +183,22 @@ def test_policy_is_reviewed_after_crossing_the_frame_threshold_even_when_sweeps_
     from progress import review_due
 
     assert review_due(dict(frames=10, period=10, rounds=50, sweep={}), before, after) == due
+
+
+def test_allocation_report_shows_why_a_changed_clear_length_earned_an_extra_trial() -> None:
+    base = {name: dict(frames=f, result="WIN") for name, f in zip("abcd", (75, 20, 90, 110), strict=True)}
+    manager = Sweeps(list(base), settings(), base)
+    rows = trials(manager, 1)
+    first = manager.allocation(1)
+    assert first[0]["course"] == "d" and first[0]["median_recent"] is None
+    for row in rows:
+        if row["course"] == "a":
+            row["frames"] = 200
+    manager.check(rows, 1)
+    manager.set_policy(base | {"a": dict(frames=80, result="WIN")})
+    second = manager.allocation(2)
+    assert second[0] == dict(
+        sweep=2, rank=1, course="a", policy_frames=80, median_recent=200, ranking_frames=140, extra=1
+    )
+    assert {r["course"] for r in second if r["extra"]} == {r["course"] for r in trials(manager, 2) if r["extra"]}
+    assert first[0]["policy_frames"] == 110

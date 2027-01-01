@@ -8,16 +8,13 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 from progress import budget
 from progress import check_frames
 from progress import review_due
 from recipe_io import digest
 from recipe_io import read
 from sweeps import Sweeps
+from time_plot import plot
 from time_routes import baseline_rows
 from time_run import measured
 
@@ -54,6 +51,7 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
         raise ValueError("Wrong baseline for this run")
     policies = [decision(zero, 0, True)]
     batches = []
+    allocation = []
     per_course = {name: Counter() for name in initial}
     start = (run / "v01" / "plan.json").stat().st_mtime
     collection = 0.0
@@ -94,6 +92,7 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
         endpoint = updated
         entries = read(folder / "episodes.json")
         if sweep:
+            allocation.extend(sweep.allocation(turn))
             sweep.check(entries, turn)
         played = [r for r in entries if not r["interrupted"]]
         for r in played:
@@ -188,6 +187,7 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
     }
     coverage = {}
     if sweep:
+        csv_rows(out / "allocation.csv", allocation)
         coverage = dict(
             sweeps=len(batches),
             extra_trials=sum(row["extra_trials"] for row in courses),
@@ -209,55 +209,6 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
     write_json(out / "summary.json", summary)
     print(summary)
     return batches, policies
-
-
-def plot(path: Path, batches: list[dict], policies: list[dict]) -> None:
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(11, 6.6), sharex=True)
-    fig.subplots_adjust(left=0.09, right=0.965, top=0.81, bottom=0.115, hspace=0.38)
-    ink = "#182d43"
-    teal = "#007564"
-    blue = "#3058af"
-    p = policies[-1]
-    delta = p["ticks"] - policies[0]["ticks"]
-    saved = policies[0]["frames"] - p["frames"]
-    fig.text(0.09, 0.925, "SMB3   /   Time bonus in self-play", weight="bold", fontsize=19, color=ink)
-    fig.text(
-        0.09,
-        0.866,
-        f"{p['wins']}/{p['trials']} standard starts cleared  ·  {delta:+,} ticks left  ·  {saved:,} fewer gameplay frames",
-        fontsize=12,
-        color=teal,
-    )
-    top.set_title("Mean return per completed MCTS attempt", loc="left", weight="bold", fontsize=11, color=ink)
-    x = [r["millions"] for r in batches]
-    for key, label, color in [("standard_reward", "Standard", teal), ("mean_reward", "All training starts", blue)]:
-        top.plot(x, [r[key] for r in batches], ".-", lw=1.6, label=label, color=color)
-    top.legend(ncol=2, loc="lower center", frameon=False)
-    top.set_ylim(min(-0.35, min(r["mean_reward"] for r in batches) - 0.07), 1.45)
-    bottom.set_title(
-        "Total clock ticks left across all standard starts, policy alone",
-        loc="left",
-        weight="bold",
-        fontsize=11,
-        color=ink,
-    )
-    px = [s["millions"] for s in policies]
-    py = [s["ticks"] for s in policies]
-    bottom.plot(px, py, "o-", lw=2.2, color=teal)
-    for n, t in zip(px, py, strict=True):
-        bottom.annotate(
-            f"{t:,}", (n, t), xytext=(0, 10), textcoords="offset points", ha="center", color=ink, weight="bold"
-        )
-    bottom.set_ylim(min(py) - max(20, (max(py) - min(py)) * 0.1), max(py) + max(80, (max(py) - min(py)) * 0.3))
-    bottom.set_xlabel("Total emulator frames (millions)", color=ink)
-    bottom.set_xlim(-12, max(512, x[-1] + 12))
-    bottom.set_xticks(range(0, 501, 50))
-    for axis in (top, bottom):
-        axis.spines[:].set_visible(False)
-        axis.grid(axis="y", color="#dce4ec", lw=0.8)
-        axis.tick_params(length=0, colors=ink, pad=7)
-    fig.savefig(path, dpi=135)
-    plt.close(fig)
 
 
 def main() -> None:
