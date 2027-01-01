@@ -63,14 +63,19 @@ def refresh(folder: Path, actor: Path, seed: int, workers: int) -> None:
         time.sleep(5)
 
 
-def train(hub: Hub, actor: Path, workers: int) -> None:
+def train(hub: Hub, actor: Path, workers: int, *, through: int | None = None) -> None:
     schedule = hub.schedule
     history = []
     start = None
     sweep = Sweeps(hub.names, schedule, baseline_rows(Path("../zero"))) if "sweep" in schedule else None
     goal = budget(schedule) if sweep else hub.last * schedule["frames"]
     total = 0
-    while total < goal:
+    if through is not None:
+        if not sweep or through < 1:
+            raise ValueError("A positive stopping sweep requires a sweep schedule")
+        if Path("progress.json").exists() and len(read(Path("progress.json"))) > through:
+            raise ValueError("Requested sweep has already been passed")
+    while total < goal and (through is None or len(history) < through):
         turn = len(history) + 1
         folder = Path(f"v{turn:02}")
         allocation = sweep.assign(turn) if sweep else None
@@ -97,7 +102,7 @@ def train(hub: Hub, actor: Path, workers: int) -> None:
         previous = total
         total += stats["frames"]
         review = review_due(schedule, previous, total)
-        if sweep and total >= goal:
+        if sweep and (total >= goal or turn == through):
             hub.finished.set()
         seed = schedule["value_seed"] + turn - 1
         updated = folder / "update.json"
@@ -152,7 +157,9 @@ def main() -> None:
     parser.add_argument("--actor", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=32)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--fixed-frames", action="store_true", help="Reproduce the original per-worker frame quotas")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--through-sweep", type=int, help="Stop after this complete sweep without changing the schedule")
+    mode.add_argument("--fixed-frames", action="store_true", help="Reproduce the original per-worker frame quotas")
     args = parser.parse_args()
     actor = args.actor.resolve()
     endpoint = connection(args.bind, args.port, args.key_file)
@@ -172,7 +179,7 @@ def main() -> None:
         write_json(manifest, config)
     levels = starts()
     with Hub(*endpoint, schedule, levels, schedule["rounds"]).online() as hub:
-        train(hub, actor, args.workers)
+        train(hub, actor, args.workers, through=args.through_sweep)
 
 
 if __name__ == "__main__":

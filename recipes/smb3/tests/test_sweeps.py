@@ -218,3 +218,44 @@ def test_rejoining_at_a_later_sweep_dropped_worker_startup_frames(tmp_path: Path
             folder = tmp_path / f"v{turn}"
             hub.begin(turn, folder, actor, sweeps.assign(turn))
             assert read(folder / "plan.json")["setup"] == expected
+
+
+def test_stopping_for_an_engine_change_preserves_the_original_sweep_budget_and_seeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from recipe_io import digest
+
+    root = tmp_path / "training"
+    folder = root / "v01"
+    folder.mkdir(parents=True)
+    (tmp_path / "zero").mkdir()
+    monkeypatch.chdir(root)
+    config = settings()
+    config["rounds"] = 50
+    base = {course: dict(course=course, frames=100, result="WIN") for course in "abcd"}
+    write_json(tmp_path / "zero/episodes.json", list(base.values()))
+    plan = Sweeps(list(base), config, base)
+    rows = trials(plan, 1)
+    for r in rows:
+        r.update(start_time=300, time_left=100, time_bonus=0.1, reward=1.1)
+    actor = root / "start.pt"
+    actor.write_bytes(b"first")
+    updated = folder / "updated.pt"
+    updated.write_bytes(b"new")
+    write_json(folder / "plan.json", dict(sha256=digest(actor)))
+    write_json(folder / "episodes.json", rows)
+    write_json(folder / "results.json", dict(fps=1000, frames=15000, turn=1, visits=5))
+    write_json(
+        folder / "update.json",
+        dict(actor=digest(actor), updated=digest(updated), seed=config["value_seed"], counts=[5]),
+    )
+    import os
+
+    os.utime(folder / "plan.json", (100, 100))
+    with Hub(("127.0.0.1", 0), "", config, [], 50) as hub:
+        hub.names = list(base)
+        train(hub, actor, 1, through=1)
+        assert hub.finished.is_set()
+    result = read(root / "progress.json")
+    assert len(result) == 1 and result[0]["frames"] == 15000 and not result[0]["review"]
+    assert config["rounds"] == 50 and result[0]["sha256"] == digest(updated)

@@ -217,3 +217,27 @@ def test_replayed_time_supersedes_a_false_early_finish_when_selecting_old_routes
     write_json(path, [old | dict(index=5)])
     with pytest.raises(ValueError, match="different"):
         alternatives([tmp_path], {"stage": dict(frames=6100, time_left=180)}, True, True)
+
+
+def test_resume_copies_only_sealed_sweeps_and_checks_the_retained_checkpoint(tmp_path: Path) -> None:
+    from resume_clock import copy_completed
+
+    source = tmp_path / "original"
+    source.mkdir()
+    cached(source)
+    model = source / "v01" / "updated.pt"
+    history = [dict(turn=1, actor="v01/updated.pt", sha256=digest(model), review=False)]
+    write_json(source / "run.json", dict(actor="actor"))
+    write_json(source / "progress.json", history)
+    write_json(source / "v01" / "rewards.json", dict(wins=1))
+    (source / "v02").mkdir()
+    write_json(source / "v02" / "plan.json", dict(turn=2))
+    dest = tmp_path / "resumed"
+    assert copy_completed(source, dest, None) == history
+    assert not (dest / "v02").exists()
+    assert read(dest / "progress.json") == history
+    write_json(dest / "v01" / "rewards.json", dict(wins=2))
+    assert read(source / "v01" / "rewards.json") == dict(wins=1)
+    model.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="Checkpoint changed"):
+        copy_completed(source, tmp_path / "corrupt", 1)
