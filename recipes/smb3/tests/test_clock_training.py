@@ -197,3 +197,23 @@ def test_policy_chart_shows_faster_gameplay_when_the_timer_does_not_change(
     plot(tmp_path / "reward.png", [dict(millions=205, standard_reward=1.20, mean_reward=0.1)], values)
     assert ([0, 94, 205], [0, 60, 60]) in observed
     assert ([0, 94, 205], [24316, 24316, 24316]) in observed
+
+
+def test_replayed_time_supersedes_a_false_early_finish_when_selecting_old_routes(tmp_path: Path) -> None:
+    from recipe_io import digest
+    from recipe_io import read
+    from time_routes import alternatives
+
+    from mario_rl.runtime import write_json
+
+    path = tmp_path / "episodes.json"
+    old = dict(index=7, course="stage", delay=0, frames=6072, result="WIN", time_left=210, interrupted=False)
+    write_json(path, [old])
+    earned = dict(start_time=300, time_left=164, time_bonus=0.164, reward=1.164)
+    write_json(tmp_path / "rescore.json", dict(source=digest(path), verified=1, updates={"7": earned}))
+    pool, _ = alternatives([tmp_path], {"stage": dict(frames=6100, time_left=180)}, True, True)
+    assert not pool
+    assert read(path) == [old]
+    write_json(path, [old | dict(index=5)])
+    with pytest.raises(ValueError, match="different"):
+        alternatives([tmp_path], {"stage": dict(frames=6100, time_left=180)}, True, True)

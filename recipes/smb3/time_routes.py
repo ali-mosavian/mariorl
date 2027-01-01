@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from recipe_io import digest
 from recipe_io import read
 
 from mario_rl.runtime import write_json
@@ -25,13 +26,29 @@ def faster(row: dict, old: dict, break_ties: bool) -> bool:
     return row["time_left"] > old["time_left"] or (break_ties and frames < old["frames"])
 
 
+def route_rows(folder: Path) -> list[dict]:
+    path = folder / "episodes.json"
+    rows = read(path)
+    checked = folder / "rescore.json"
+    if not checked.exists():
+        return rows
+    archive = read(checked)
+    if archive["source"] != digest(path):
+        raise ValueError("Replayed times belong to a different batch")
+    wins = {str(row["index"]) for row in rows if row["result"] == "WIN" and not row["interrupted"]}
+    updates = archive["updates"]
+    if len(wins) != archive["verified"] or not wins.issuperset(updates):
+        raise ValueError("Incomplete replay of winning routes")
+    return [r | updates.get(str(r["index"]), {}) for r in rows]
+
+
 def alternatives(
     batches: list[Path], baseline: dict[str, dict], waits: bool, break_ties: bool = False
 ) -> tuple[dict, dict]:
     starts = {}
     candidates = defaultdict(list)
     for folder in batches:
-        for row in read(folder / "episodes.json"):
+        for row in route_rows(folder):
             if row["interrupted"] or row["delay"] % FRAME_SKIP:
                 continue
             if row["frames"] > 0:

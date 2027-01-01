@@ -141,12 +141,13 @@ class Hub(PrivateServer):
             raise TimeoutError("Missing worker registration")
         with self.dispatch_lock:
             self.collected.clear()
+            # Workers rebuild their start catalog on joining and after the initial collection.
+            self.startup = sum(self.setup.values()) if self.round_id in (-1, 0) else 0
             self.round_id = round_id
             self.done = {}
             self.reports = {}
             self.model = path.read_bytes()
             self.actor = hashlib.sha256(self.model).hexdigest()
-            self.startup = sum(self.setup.values()) if round_id in (0, 1) else 0
             self.settings, self.frames, self.assigned = allocation or assignment(
                 self.schedule, round_id, len(self.names), self.startup
             )

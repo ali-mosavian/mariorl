@@ -202,3 +202,19 @@ def test_allocation_report_shows_why_a_changed_clear_length_earned_an_extra_tria
     )
     assert {r["course"] for r in second if r["extra"]} == {r["course"] for r in trials(manager, 2) if r["extra"]}
     assert first[0]["policy_frames"] == 110
+
+
+def test_rejoining_at_a_later_sweep_dropped_worker_startup_frames(tmp_path: Path) -> None:
+    actor = tmp_path / "actor.pt"
+    actor.write_bytes(b"fixture")
+    plan = settings()
+    base = {k: dict(frames=80, result="WIN") for k in "abcd"}
+    sweeps = Sweeps(list(base), plan, base)
+    with Hub(("127.0.0.1", 0), "", plan, [], 30) as hub:
+        hub.names = list(base)
+        hub.setup.update(one=101, two=203)
+        hub.arrived.set()
+        for turn, expected in [(11, 304), (12, 0)]:
+            folder = tmp_path / f"v{turn}"
+            hub.begin(turn, folder, actor, sweeps.assign(turn))
+            assert read(folder / "plan.json")["setup"] == expected
