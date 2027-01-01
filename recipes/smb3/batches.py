@@ -39,7 +39,15 @@ def assignment(schedule: dict, round_id: int, courses: int, setup: int) -> tuple
         seed = schedule["seed"] + turn * schedule["stride"]
     if sum(count for part in parts for _, count in part) + setup != frames:
         raise ValueError("Assignments exceed physical frame budget")
-    settings = Settings(seed, schedule["simulations"], 0, courses, limit=schedule["limit"])
+    settings = Settings(
+        seed,
+        schedule["simulations"],
+        0,
+        courses,
+        limit=schedule["limit"],
+        time_bonus=schedule.get("time_bonus", 0.0),
+        standard_first=schedule.get("standard_first", False),
+    )
     return settings, frames, dict(zip(roles, parts, strict=True))
 
 

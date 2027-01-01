@@ -49,3 +49,36 @@ The first 100M frames update the policy and value together. The next 400M refres
 The imitation policy cleared 69/105. The first 500M reached 70. Further seeded searches, intermediate room goals, policy rehearsal and recovery training reached 105/105. The plans record those goals and the expected checkpoint hashes. They contain no saved states or controller traces.
 
 [Per-level checks](reference/levels.csv) distinguish the 105 individual starts from the continuous game. On the latter, MCTS with the policy and value heads plus a map controller cleared 103 encounters on one life. Two optional fights were skipped. The network alone was also verified from power-on through World 1. Its standard-start success does not generalize to all delays.
+
+## Time-bonus continuation
+
+The learner uses a new directory. Its two inputs are the selected policy and the training examples that must remain correct. Keep evaluation output separate from training data.
+
+```sh
+BASE="$PWD/result/selfplay"
+mkdir -p clock
+ln -s "$BASE/protected-c" clock/anchors
+python "$R/time_eval.py" --model "$BASE/recovered105/policy.pt" --out clock/zero
+python "$R/time_run.py" --bind "$HOST" --key-file "$KEY" --actor "$BASE/recovered105/policy.pt" --out clock/training
+```
+
+Join with the same three roles as before, using fresh worker output paths. After the first value update, monitor the run in a separate terminal on the learner.
+
+```sh
+python "$R/time_report.py" --run clock/training --zero clock/zero --out clock/report --watch
+```
+
+Each of the 50 batches spends 10M physical emulator frames. One standard attempt comes first in each course job. Later attempts vary the start delay and inject occasional incorrect inputs. The learner updates value and action outcomes on every completed rollout, including those from a final partial episode.
+
+A verified clear earns 1 plus 0.001 per timer unit left. Failure by death earns −1. Other endings earn zero. The clock stops at the start of the clear sequence. Rendered verification must agree with the simulated result. The bounded value head receives scaled positive scores.
+
+Every 100M frames, train the policy on better complete runs. Preserve the campaign, timing and recovery examples. Reject a policy if any standard start loses a clear, loses a clock tick or takes more controlled frames. The first two fits use zero-delay wins. From the third, delayed wins can qualify if the policy can reproduce the wait in full four-frame decisions. The fourth and fifth fits allow fewer frames to break timer ties. The selection rule changed during the reference run. `plans/distill.json` records this sequence.
+
+The report measures elapsed time from the first dispatched task through the last completed update, including learner restarts. The search rate only measures collection. Preserve file modification times when copying a run for timing analysis.
+
+```sh
+python "$R/time_export.py" --run clock/training --out clock/selected
+python "$R/verify.py" clock/selected clock/verification 32 0
+python "$R/evaluate_frozen.py" --fit clock/selected --workers 32 --out clock/trials
+python "$R/time_compare.py" --before "$BASE/recovered105/trials" --after clock/trials --out clock/report
+```

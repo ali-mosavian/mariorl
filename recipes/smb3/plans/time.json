@@ -1,0 +1,27 @@
+{
+  "roles": [
+    "trainer",
+    "peer",
+    "mac"
+  ],
+  "streams": [
+    32,
+    16,
+    8
+  ],
+  "seed": 12300000,
+  "stride": 30001,
+  "frames": 10000000,
+  "simulations": 16,
+  "limit": 12000,
+  "time_bonus": 0.001,
+  "standard_first": true,
+  "value_seed": 13400001,
+  "period": 10,
+  "rounds": 50,
+  "rates": [
+    21000,
+    11800,
+    4800
+  ]
+}

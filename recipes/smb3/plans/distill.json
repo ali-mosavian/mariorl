@@ -1,0 +1,14 @@
+{
+  "direct_only": 2,
+  "rehearsal": {
+    "steps": 4700,
+    "rounds": 35,
+    "rate": 0.00005
+  },
+  "margin": {
+    "size": 512,
+    "margin": 0.018,
+    "steps": 85
+  },
+  "strict_ticks": 3
+}
