@@ -11,6 +11,8 @@ from pathlib import Path
 from threading import Event
 
 from mario_rl.leases import FrameQueue
+from mario_rl.rates import collection_rates
+from mario_rl.rates import format_rates
 from mario_rl.runtime import write_json
 
 from .collect import Start
@@ -120,7 +122,7 @@ class Round:
             write_json(self.folder / "status.json", status)
             print(
                 f"{self.folder.name}   {self.frames:,}/{self.budget:,} live frames   "
-                f"{len(self.rows)} episodes   {status['fps']:,.0f} fps",
+                f"{len(self.rows)} episodes   {status['live_fps']:,.0f} live frames/s",
                 flush=True,
             )
             self.next_log = self.frames + max(20_000, self.budget // 50)
@@ -128,12 +130,15 @@ class Round:
 
     def status(self) -> dict:
         elapsed = self.elapsed or time.monotonic() - self.started
+        hosts = [host.copy() for host in self.hosts.values()]
+        native = sum(host["native"] for host in hosts)
         return dict(
             budget=self.budget,
             frames=self.frames,
             seconds=elapsed,
-            fps=self.frames / max(1e-6, elapsed),
-            hosts=list(self.hosts.values()),
+            **collection_rates(self.frames, native, elapsed, complete=self.drained.is_set()),
+            rendered=sum(host["rendered"] for host in hosts),
+            hosts=hosts,
             expired=self.queue.expired,
             visits=sum(r["visits"] for r in self.rows.values()),
             branch_frames=sum(r["branch_frames"] for r in self.rows.values()),
@@ -144,4 +149,6 @@ class Round:
         if self.frames != self.budget or self.queue.leases or any(self.queue.free):
             raise RuntimeError("Incomplete self-play round")
         write_json(self.folder / "episodes.json", [self.rows[i] for i in sorted(self.rows)])
-        write_json(self.folder / "status.json", self.status())
+        status = self.status()
+        write_json(self.folder / "status.json", status)
+        print(f"{self.folder.name} collection   {format_rates(status)}", flush=True)

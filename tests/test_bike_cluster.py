@@ -112,6 +112,7 @@ def test_expired_repeated_or_truncated_uploads_cannot_add_frames_or_replace_a_ra
     assert status["live_frames"] == run.frames
     assert status["native_frames"] == 100000
     assert status["fps"] == pytest.approx(run.frames / status["wall_seconds"])
+    assert status["live_fps"] == status["fps"]
     assert status["native_fps"] == pytest.approx(100000 / status["wall_seconds"])
     assert status["rollouts"] == sum(row["rollouts"] for row in rows)
     assert sum(w["fps"] for w in status["hosts"]) == pytest.approx(status["fps"])
@@ -152,7 +153,9 @@ def test_fast_remote_finish_must_not_make_local_worker_block_the_next_update(
     not os.getenv("EXCITEBIKE_ACTOR") or not os.getenv("EXCITEBIKE_ROUND") or not os.getenv("EXCITEBIKE_ROM"),
     reason="requires the ROM and two policy/value checkpoints",
 )
-def test_connected_pool_reloads_each_round_and_counts_only_that_round(tmp_path: Path) -> None:
+def test_connected_pool_reloads_each_round_and_counts_only_that_round(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     run = Run(tmp_path, 2, rom_path)
     try:
         native = 0
@@ -173,5 +176,10 @@ def test_connected_pool_reloads_each_round_and_counts_only_that_round(tmp_path: 
                 native = int(run.meter[0])
                 assert json.loads(client.post("join")) == {"wait": not index}
                 assert summary["hosts"][0]["stopped"]
+                assert summary["counters_complete"]
+                log = capsys.readouterr().out
+                assert "local emulator frames" in log
+                assert f"{summary['live_fps']:,.0f} live frames/s" in log
+                assert f"{summary['native_fps']:,.0f} emulator frames/s" in log
     finally:
         run.close()

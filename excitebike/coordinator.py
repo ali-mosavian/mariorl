@@ -8,6 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Event
 
+from mario_rl.rates import collection_rates
+from mario_rl.rates import format_rates
 from mario_rl.runtime import write_json
 
 from .collect import prepare
@@ -164,7 +166,7 @@ class Round:
         )
         print(
             f"{self.frames:,}/{budget:,} live frames   {stats['first']}/{stats['completed']} firsts   "
-            f"{stats['clean_first']} clean   {self.frames / elapsed:,.0f} fps   {elapsed:.1f}s",
+            f"{stats['clean_first']} clean   {self.frames / elapsed:,.0f} live frames/s   {elapsed:.1f}s",
             flush=True,
         )
         if self.frames != budget:
@@ -187,16 +189,15 @@ class Round:
         for worker in self.workers.values():
             fields = {k: v for k, v in worker.items() if k != "episodes"}
             hosts.append(dict(**fields, fps=worker["frames"] / wall))
-        counts = {k: sum(w[k] for w in hosts) for k in ("native_frames", "rendered", "cpu_seconds", "bytes")}
+        native = sum(w["native_frames"] for w in hosts)
+        counts = {k: sum(w[k] for w in hosts) for k in ("rendered", "cpu_seconds", "bytes")}
         return dict(
             stage="collected" if self.finished else "collecting",
             round=self.folder.name,
             budget=self.config["budget"],
             started_at=self.started_at,
             wall_seconds=wall,
-            live_frames=self.frames,
-            fps=self.frames / wall,
-            native_fps=counts["native_frames"] / wall,
+            **collection_rates(self.frames, native, wall, complete=self.drained.is_set()),
             rollouts=self.rollouts,
             simulations_per_second=self.rollouts / wall,
             expired=self.queue.expired,
@@ -215,3 +216,4 @@ class Round:
         for host, node in zip(report["hosts"], self.workers.values(), strict=True):
             host["episodes"] = node["episodes"]
         write_json(self.folder / "distributed.json", report)
+        print(f"{self.folder.name} collection   {format_rates(report)}", flush=True)

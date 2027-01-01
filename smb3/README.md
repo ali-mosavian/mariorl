@@ -36,7 +36,11 @@ On each additional host, join with `make smb3-join SMB3_HOST=tinytim`. Use `SMB3
 
 The Make targets default to `MKL_CBWR=COMPATIBLE`. On AVX-512 hosts, a worker tests packed linear layers against PyTorch before using them. Each checkpoint caches its own recent action and value predictions. Search visits and training samples stay separate.
 
-The live budget is split across courses. A job that finishes early returns unused frames. A lost lease is reissued with the same seed. `selfplay/summary.json` separates speculative and live throughput. End-to-end timing includes preparation, updates, rendered checks and plots. The final audit and blind evaluations run separately.
+The live budget is split across courses. A job that finishes early returns unused frames. A lost lease is reissued with the same seed.
+
+Each round's `status.json` reports accepted gameplay as `live_fps` and all emulator steps across hosts as `native_fps`. Both use collection wall time. Rendered frames are included in the emulator count. Branch lengths include shared controller prefixes, which the emulator can run once. Wait for `counters_complete` before comparing rates.
+
+In `selfplay/summary.json`, `collection_fps` and `native_collection_fps` cover collection alone. The summary's `live_fps` also includes preparation, updates, rendered checks and plots. The final audit and blind evaluations run separately.
 
 ## What learns
 

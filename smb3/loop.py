@@ -67,7 +67,7 @@ def train_loop(run: Run, server: Server, args: argparse.Namespace) -> None:
         )
         frames = sum(r["frames"] for r in history.rounds)
         collecting = sum(r["seconds"] for r in history.rounds)
-        native = sum(h["native"] for r in history.rounds for h in r["hosts"])
+        native = sum(r["native_frames"] for r in history.rounds)
         elapsed = run.elapsed
         summary = dict(
             live_frames=frames,
@@ -77,11 +77,15 @@ def train_loop(run: Run, server: Server, args: argparse.Namespace) -> None:
             live_fps=frames / elapsed,
             collection_fps=frames / collecting,
             native_collection_fps=native / collecting,
+            counters_complete=all(r["counters_complete"] for r in history.rounds),
             latest=str(actor.relative_to(run.out)),
             selected=str(history.best().relative_to(run.out)),
         )
         write_json(run.out / "summary.json", summary)
-        print(f"{frames:,} live frames in {elapsed:.2f}s including updates   {frames / elapsed:,.0f} fps", flush=True)
+        print(
+            f"{frames:,} live frames in {elapsed:.2f}s including updates   {summary['live_fps']:,.0f} live frames/s",
+            flush=True,
+        )
 
 
 def main() -> None:

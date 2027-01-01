@@ -118,7 +118,7 @@ class Run:
             )
         )
         self.log()
-        print(f"{name} {delta:,} frames in {seconds:.2f}s, {self.elapsed:.2f}s total", flush=True)
+        print(f"{name} {delta:,} local emulator frames in {seconds:.2f}s, {self.elapsed:.2f}s total", flush=True)
 
     def close(self) -> None:
         self.pool.shutdown(cancel_futures=True)

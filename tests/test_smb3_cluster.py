@@ -102,7 +102,7 @@ def test_corrupt_paths_must_be_rejected_before_target_preparation(
 
 
 def test_two_rounds_count_live_and_speculative_frames_separately_and_reload_weights(
-    tmp_path: Path, source: tuple[Path, Start]
+    tmp_path: Path, source: tuple[Path, Start], capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder, level = source
     run = Run(tmp_path, 2, rom_path)
@@ -119,12 +119,45 @@ def test_two_rounds_count_live_and_speculative_frames_separately_and_reload_weig
                 status = current.status()
                 assert status["frames"] == 73
                 assert status["hosts"][0]["native"] == int(run.meter[0]) - before > 73
+                assert status["native_frames"] == status["hosts"][0]["native"]
+                assert status["live_frames"] == status["frames"] == 73
+                assert status["fps"] == status["live_fps"] == pytest.approx(73 / status["seconds"])
+                assert status["native_fps"] == pytest.approx(status["native_frames"] / status["seconds"])
+                assert status["counters_complete"]
+                log = capsys.readouterr().out
+                assert f"{status['live_fps']:,.0f} live frames/s" in log
+                assert f"{status['native_fps']:,.0f} emulator frames/s" in log
                 assert status["hosts"][0]["rendered"] == 73
                 assert status["branch_frames"] > 73
                 assert len(list((tmp_path / "workers").glob("*/policy.pt"))) == i + 1
                 assert json.loads(remote.post("join")) == {"wait": not i}
     finally:
         run.close()
+
+
+def test_last_upload_hid_the_second_hosts_emulator_frames_until_its_final_poll(
+    tmp_path: Path, source: tuple[Path, Start]
+) -> None:
+    folder, level = source
+    current = Round(tmp_path, folder, folder / "policy.pt", [level], 31, 42, 3, last=True)
+    current.join("first", "a", 1)
+    current.join("second", "b", 1)
+    assert current.status()["native_frames"] == 0
+    ticket, (_, trial) = next(iter(current.poll("first", [], 0, 0, 0)["jobs"].items()))
+    row, data = collect(level, Trial(**trial), None)
+    assert current.submit("first", ticket, row, data)
+    current.poll("first", [], 1.0, 300, 31)
+    pending = current.status()
+    assert not pending["counters_complete"]
+    current.poll("second", [], 0.3, 83, 0)
+    current.save()
+    status = json.loads((tmp_path / "status.json").read_text())
+    assert status["counters_complete"]
+    assert status["live_frames"] == 31
+    assert status["native_frames"] == 383
+    assert status["native_fps"] == pytest.approx(383 / pending["seconds"])
+    assert status["rendered"] == 31
+    assert pending["hosts"][1]["native"] == 0
 
 
 def test_a_matching_frame_count_cannot_hide_a_different_live_observation(
