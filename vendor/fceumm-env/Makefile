@@ -43,6 +43,7 @@ CORE_OBJS := $(patsubst %.c,$(BUILD_DIR)/core/%.o,$(notdir $(ALL_C_SOURCES)))
 SINGLE_MARIO_CPP_OBJS := \
 	$(BUILD_DIR)/mario.o \
 	$(BUILD_DIR)/smb3.o \
+	$(BUILD_DIR)/punchout.o \
 	$(BUILD_DIR)/bike.o \
 	$(BUILD_DIR)/fceumm_interface.o \
 	$(BUILD_DIR)/mario_single_env.o \

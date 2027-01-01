@@ -11,6 +11,10 @@ namespace mario {
 void bind(py::module_ &m);
 }
 
+namespace punchout {
+void bind(py::module_ &m);
+}
+
 namespace smb3 {
 void bind(py::module_ &m);
 }
@@ -65,6 +69,7 @@ PYBIND11_MODULE(mario_single_env, m) {
     bike::bind(m, console);
     mario::bind(m);
     smb3::bind(m);
+    punchout::bind(m);
 #if defined(__AVX512F__)
     inference::bind(m);
     inference::bind_encoder(m);
