@@ -23,6 +23,29 @@ def test_a_training_delay_was_counted_as_an_unseen_start() -> None:
     assert min(SHIFT) > max(seen)
 
 
+def test_continuation_rejects_mixed_actors_before_loading_replay(tmp_path: Path) -> None:
+    import hashlib
+    import json
+
+    import torch
+
+    from smb3.policy import Network
+    from smb3.pretrain import prior
+
+    model = tmp_path / "policy.pt"
+    torch.save(Network().state_dict(), model)
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    manifest = tmp_path / "summary.json"
+    plans = [{"actor_sha256": digest}]
+    manifest.write_text(json.dumps({"plans": plans + [{"actor_sha256": "stale"}]}))
+    with pytest.raises(ValueError, match="different actor"):
+        prior(tmp_path, model, tmp_path)
+    manifest.write_text(json.dumps({"plans": plans}))
+    saved = Experts.merge(None, [(dict(course="a", delay=0, campaign=True), samples(1, 2))])
+    saved.save(tmp_path)
+    assert prior(tmp_path, model, tmp_path).steps.tobytes() == saved.steps.tobytes()
+
+
 def test_failed_branches_are_balanced_by_visit_even_when_their_lengths_differ() -> None:
     trace = Trace()
     for i, outcome in enumerate([Result.CUTOFF, Result.DEATH, Result.DEATH, Result.STALL, Result.WIN]):

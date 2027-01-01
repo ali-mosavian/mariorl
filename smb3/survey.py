@@ -1,8 +1,9 @@
-"""Collect an all-world imitation shard with a hard physical-frame budget shared across hosts."""
+"""Collect all-world teacher or guided first-life trials with a shared physical-frame budget."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import socket
 from concurrent.futures import as_completed
@@ -28,8 +29,11 @@ from .episode import LIMIT
 from .game import Console
 from .game import rom_path
 from .navigation import Navigator
+from .policy import actor
 from .scenarios import CHECK
+from .scenarios import training_start
 from .search import SIMULATIONS
+from .search import Guide
 from .traces import Trace
 
 
@@ -63,9 +67,18 @@ def partition(total: int, weights: list[int], shares: list[int]) -> list[list[tu
 
 
 def attempt(
-    start: Start, key: int, delay: int, settings: Settings, out: Path, budget: FrameBudget, opening: bytes = b""
+    start: Start,
+    key: int,
+    delay: int,
+    settings: Settings,
+    out: Path,
+    budget: FrameBudget,
+    opening: bytes = b"",
+    *,
+    guide: Guide | None = None,
+    mistake: int | None = None,
 ) -> dict | None:
-    trial = Trial(key, settings.seed + key, delay, budget=settings.limit, simulations=settings.simulations)
+    trial = Trial(key, settings.seed + key, delay, settings.limit, settings.simulations, mistake)
     trace = Trace()
     before, rendered = budget.used, budget.rendered
     interrupted = False
@@ -74,8 +87,8 @@ def attempt(
             collect,
             start,
             trial,
-            None,
-            teacher_plans=settings.plans,
+            guide,
+            teacher_plans=settings.plans if guide is None else 0,
             trace=trace,
             navigator=Navigator(detours=settings.detours) if settings.navigate else None,
             opening=opening,
@@ -87,20 +100,36 @@ def attempt(
         trace.truncate()
         interrupted = True
         row, data = package(start, trial, trace, Result.CUTOFF, b"", 0)
+        # A partial play has no verified live inputs, even if the worker reached the forced action.
+        row["changed"] = False
     row.update(interrupted=interrupted, used=budget.used - before, rendered=budget.rendered - rendered)
     (out / "traces" / f"{key}.z").write_bytes(data)
     return row
 
 
-def sample(start: Start, index: int, frames: int, settings: Settings, out: Path, opening: bytes = b"") -> dict:
+def sample(
+    start: Start,
+    index: int,
+    frames: int,
+    settings: Settings,
+    out: Path,
+    opening: bytes = b"",
+    checkpoint: Path | None = None,
+) -> dict:
     budget = FrameBudget(frames)
+    guide = actor(checkpoint) if checkpoint else None
     rows = []
     solved = False
     variation = 0
     while budget.used < frames:
         key = index + len(rows) * settings.courses
-        delay = CHECK[variation % len(CHECK)]
-        row = attempt(start, key, delay, settings, out, budget, opening if not rows else b"")
+        if guide is None:
+            delay, mistake = CHECK[variation % len(CHECK)], None
+        else:
+            delay, mistake = training_start(len(rows), settings.seed, settings.seed + key)
+        row = attempt(
+            start, key, delay, settings, out, budget, opening if not rows else b"", guide=guide, mistake=mistake
+        )
         if row is None:
             break
         rows.append(row)
@@ -125,10 +154,18 @@ def survey(run: Run, args: argparse.Namespace) -> None:
     shares = args.shares
     parts = partition(args.frames - setup * len(shares), [weights[s.course.name] for s in levels], shares)
     settings = Settings(
-        args.seed, args.simulations, args.plans, len(levels), args.navigate or args.detours, args.limit, args.detours
+        args.seed,
+        args.simulations,
+        0 if args.actor else args.plans,
+        len(levels),
+        args.navigate or args.detours,
+        args.limit,
+        args.detours,
     )
     openings = json.loads(args.openings.read_text()) if args.openings else {}
     plan = dict(frames=args.frames, setup=setup, weights=weights, shares=shares, settings=asdict(settings))
+    if args.actor:
+        plan["actor_sha256"] = hashlib.sha256(args.actor.read_bytes()).hexdigest()
     plan["openings"] = openings
     write_json(run.out / "plan.json", plan)
     (run.out / "traces").mkdir()
@@ -139,7 +176,14 @@ def survey(run: Run, args: argparse.Namespace) -> None:
     with run.stage("MCTS and rendered verification"):
         pending = [
             run.submit(
-                sample, levels[i], i, n, settings, run.out, bytes.fromhex(openings.get(levels[i].course.name, ""))
+                sample,
+                levels[i],
+                i,
+                n,
+                settings,
+                run.out,
+                bytes.fromhex(openings.get(levels[i].course.name, "")),
+                args.actor,
             )
             for i, n in tasks
         ]
@@ -167,6 +211,7 @@ def main() -> None:
     parser.add_argument("--shares", type=int, nargs="+", default=[1])
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--weights", type=Path)
+    parser.add_argument("--actor", type=Path, help="Frozen policy and value model for first-life self-play")
     parser.add_argument("--openings", type=Path)
     parser.add_argument("--limit", type=int, default=LIMIT, help="Maximum live frames per attempted route")
     parser.add_argument("--seed", type=int, default=42)
@@ -175,6 +220,8 @@ def main() -> None:
     parser.add_argument("--navigate", action="store_true", help="Explore locally and target map entrances")
     parser.add_argument("--detours", action="store_true", help="Guide navigation around walls with a distance field")
     args = parser.parse_args()
+    if args.actor and (args.openings or args.navigate or args.detours):
+        parser.error("Self-play cannot use teacher openings or navigation")
     if not 0 <= args.shard < len(args.shares) or min(args.workers, args.simulations, args.plans, args.limit) <= 0:
         parser.error("Expected a valid shard and positive workers, simulations and plans")
     args.out.mkdir(parents=True)

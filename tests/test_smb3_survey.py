@@ -15,6 +15,56 @@ from smb3.search import SIMULATIONS
 from smb3.targets import read_trace
 
 
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+def test_physical_quota_keeps_guided_visits_and_replay_but_no_unverified_recoveries(tmp_path: Path) -> None:
+    import torch
+
+    from smb3.policy import Network
+    from smb3.survey import Settings
+    from smb3.survey import sample
+
+    model = tmp_path / "policy.pt"
+    torch.manual_seed(7)
+    torch.save(Network().state_dict(), model)
+    (tmp_path / "traces").mkdir()
+    start = starts((1,))[0]
+    settings = Settings(45, SIMULATIONS, 0, 1, limit=480)
+    job = sample(start, 0, 60000, settings, tmp_path, checkpoint=model)
+    assert job["used"] == 60000
+    complete = [r for r in job["rows"] if not r["interrupted"]]
+    assert complete[0]["delay"] == 0 and complete[0]["mistake"] is None
+    assert any(r["changed"] for r in complete)
+    assert all(r["counts"][key] for r in complete for key in ("policy", "explore", "values"))
+    assert not any(r["counts"].get("rewinds") for r in job["rows"])
+    for row in job["rows"]:
+        data = read_trace(tmp_path, row)
+        assert bool(len(data.live)) != row["interrupted"]
+        assert row["rendered"] >= row["frames"] + row["transition"]
+
+
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+def test_limit_after_forced_action_does_not_count_an_unverified_recovery(tmp_path: Path) -> None:
+    from smb3.game import RUN
+    from smb3.survey import Settings
+    from smb3.survey import attempt
+
+    class Runner:
+        def action(self, state: bytes) -> int:
+            return RUN
+
+        def value(self, state: bytes) -> float:
+            return 0.0
+
+    start = starts((1,))[0]
+    (tmp_path / "traces").mkdir()
+    budget = native.FrameBudget(1600)
+    row = attempt(start, 0, 0, Settings(45, SIMULATIONS, 0, 1), tmp_path, budget, guide=Runner(), mistake=1)
+    assert row and row["interrupted"] and row["counts"]["mistake"] == 1
+    assert not row["changed"]
+    data = read_trace(tmp_path, row)
+    assert len(data.visits) and not len(data.live)
+
+
 def test_remainders_are_spent_once_and_each_course_has_one_owner() -> None:
     from smb3.survey import partition
 
@@ -60,6 +110,16 @@ def test_primary_imitation_route_is_a_real_clear_not_a_cutoff_or_a_faster_delaye
     prioritize(rows)
     assert [r["index"] for r in rows if r.get("primary")] == [2]
     assert not any(r.get("campaign") for r in rows)
+
+
+def test_shorter_recovery_cannot_displace_a_complete_primary_route() -> None:
+    from smb3.dataset import prioritize
+
+    base = dict(course="a", delay=0, result="WIN")
+    repair = dict(base, index=1, frames=48, changed=True)
+    route = dict(base, index=2, frames=60, changed=False)
+    prioritize([repair, route])
+    assert route.get("primary") and not repair.get("primary")
 
 
 @pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")

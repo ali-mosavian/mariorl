@@ -29,6 +29,18 @@ Gather the three output directories on the learner before merging. For one host,
 
 Each fit plots return and greedy clears in `rewards.png`. Selection uses the zero-delay starts. The benchmark spends a separate allowance on unseen delays, larger shifts and forced errors. It excludes a final incomplete attempt from the score. For an overall frame limit, deduct all survey and fit totals from the allowance before benchmarking.
 
+## All-world self-play with a physical frame budget
+
+Pass the same frozen checkpoint to each survey shard. This switches from the rewindable teacher to first-life policy and value search. Every other trial schedules a four-frame mistake. Start delays and mistake positions stay outside the blind test set. Quota cutoffs retain the completed search visits and contribute no imitation targets.
+
+```sh
+python -m smb3.survey --out play-0 --shard 0 --shares 4 2 1 --frames 100000000 --seed 3000000 --limit 12000 --actor fitted/policy.pt
+python -m smb3.dataset --out replay play-0 play-1 play-2
+python -m smb3.pretrain --source replay --out updated --actor fitted/policy.pt --experts fitted --passes 1 --device cuda
+```
+
+Run the first command once per host with its own shard number and output directory. Merge on the learner. The learner checks the collection checkpoint against each plan and carries forward verified examples from `experts.npz`. Use a new seed, the updated model and its expert directory for the next round. Policy-only evaluation has a separate frame counter.
+
 ## Timed collection
 
 Use the same future Unix timestamp and duration on every machine. Assign disjoint offsets, for example 0, 32 and 48 for 32, 16 and 8 workers. Start the processes early enough to load the maps and workers before the clock starts.

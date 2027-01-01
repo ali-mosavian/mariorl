@@ -1,8 +1,9 @@
-"""Imitate a merged survey with one network. Select using zero-delay greedy play only."""
+"""Fit one network to a merged survey. Select using zero-delay greedy play only."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .evaluate import play
 from .game import rom_path
 from .history import History
 from .metrics import scores
+from .targets import Experts
 from .train import fit
 from .train import training_args
 
@@ -27,11 +29,23 @@ def catalog(source: Path) -> list[Start]:
     return levels
 
 
+def prior(source: Path, checkpoint: Path, experts: Path) -> Experts:
+    plans = json.loads((source / "summary.json").read_text())["plans"]
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    if not plans or any(p.get("actor_sha256") != digest for p in plans):
+        raise ValueError("Self-play traces came from a different actor")
+    return Experts.load(experts)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     training_args(parser, 4)
     parser.add_argument("--limit", type=int, default=12000)
+    parser.add_argument("--actor", type=Path, help="Policy/value checkpoint used to collect this round")
+    parser.add_argument("--experts", type=Path, help="Previous fit containing experts.npz")
     args = parser.parse_args()
+    if bool(args.actor) != bool(args.experts):
+        parser.error("Provide both --actor and --experts to continue training")
     args.out.mkdir(parents=True)
     run = Run(args.out, args.workers, rom_path, monitor=True)
     try:
@@ -57,7 +71,9 @@ def main() -> None:
             seed=args.seed,
             passes=args.passes,
             rehearsal=args.rehearsal,
-            label="Teacher",
+            label="Self-play" if args.actor else "Teacher",
+            source=args.actor,
+            fixed=prior(args.source, args.actor, args.experts) if args.actor else None,
             validation=validate,
         )
     finally:

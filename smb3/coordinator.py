@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import random
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -19,8 +18,7 @@ from .collect import Start
 from .collect import Trial
 from .episode import LIMIT
 from .metrics import scores
-from .scenarios import TRAIN_DELAYS
-from .scenarios import TRAIN_MISTAKES
+from .scenarios import training_start
 from .traces import Archive
 
 
@@ -35,10 +33,8 @@ class Queue(FrameQueue):
 
     def args(self, index: int, budget: int) -> tuple:
         turn, course = divmod(index, self.streams)
-        delay = TRAIN_DELAYS[(turn + self.seed) % len(TRAIN_DELAYS)]
-        cycle, offset = divmod(turn, len(TRAIN_DELAYS))
         seed = self.seed + index
-        mistake = random.Random(seed).choice(TRAIN_MISTAKES) if (cycle + offset) % 2 else None
+        delay, mistake = training_start(turn, self.seed, seed)
         trial = Trial(index, seed, delay, budget, self.simulations, mistake)
         return course, asdict(trial)
 

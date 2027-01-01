@@ -56,6 +56,22 @@ def replay_buttons(name: str = "replay", *, full: bool = False) -> bytes:
     return b"".join(bytes([int(pad, 16)]) * int(n) for pad, n in (token.split("x") for token in log))
 
 
+def test_tower_exit_to_the_sky_was_scored_as_a_cutoff_on_an_unchanged_panel() -> None:
+    from smb3.atlas import starts
+    from smb3.overworld import location
+    from smb3.overworld import panel
+
+    start = next(level for level in starts((5,)) if level.course.name == "5-tower")
+    game = Console(render=True)
+    game.load(start.state)
+    game.replay(replay_buttons("tower"))
+    assert game.signal() == Signal.EXIT
+    won, _ = finish(game, start.course)
+    assert location(game.ram) == (24, 4)
+    assert panel(game.cartridge(), start.course.cell) == start.course.tile
+    assert won
+
+
 def test_split_scroll_diverged_in_rendered_replay_despite_identical_cpu_ram() -> None:
     from smb3.atlas import starts
 

@@ -19,7 +19,9 @@ from .game import word
 
 type Cell = tuple[int, int]
 NUMBERED = range(0x03, 0x0D)
+TOWER = 0x5F
 FORTRESS = 0x67
+PIPE = 0xBC
 CASTLE = 0xC9
 PYRAMID = 0x69
 HAND = 0xE6
@@ -31,7 +33,7 @@ PANELS = {
     CASTLE: "airship",
     0x68: "desert",
     PYRAMID: "pyramid",
-    0x5F: "tower",
+    TOWER: "tower",
     HAND: "hand",
     FINAL: "castle",
 }
@@ -199,6 +201,14 @@ def finish(game: Console, course: Course) -> tuple[bool, bytes]:
                 won = game.world == course.world and not game.cartridge()[MAP_OBJECT_IDS + course.encounter]
             elif course.tile == CASTLE:
                 won = rescued and game.world == course.world + 1
+            elif course.tile == TOWER:
+                # The tower connects map pages and leaves its entrance intact.
+                destination = location(r)
+                won = (
+                    game.world == course.world
+                    and destination[0] // 16 != course.cell[0] // 16
+                    and panel(game.cartridge(), destination) == PIPE
+                )
             else:
                 won = game.world == course.world and panel(game.cartridge(), course.cell) != course.tile
             return exited and won, bytes(inputs)

@@ -24,7 +24,7 @@ from .targets import read_trace
 def prioritize(rows: list[dict]) -> None:
     seen = set()
     for row in sorted(rows, key=lambda r: (r["delay"], r["frames"], r["index"])):
-        if row["result"] == Result.WIN.name and row["course"] not in seen:
+        if row["result"] == Result.WIN.name and not row.get("changed") and row["course"] not in seen:
             row["primary"] = True
             seen.add(row["course"])
 
