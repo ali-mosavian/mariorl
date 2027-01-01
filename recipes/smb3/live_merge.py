@@ -7,7 +7,7 @@ from pathlib import Path
 
 import torch
 from campaign_data import preserve
-from live_continue import preserve as campaign
+from live_continue import capture
 from live_fit import targets
 from margin import deficits
 from recipe_io import read
@@ -31,8 +31,7 @@ def deviations(model: Path, folder: Path) -> list[tuple[dict, bool]]:
 
 def main() -> None:
     model, base, out = map(Path, sys.argv[1:4])
-    out.mkdir()
-    new = campaign(model, out, 12000)
+    new = capture(model, out)
     levels = {s.course.name: s for s in starts(render=True)}
     for row, differs in deviations(model, base):
         if row["kind"] == "campaign":

@@ -58,6 +58,7 @@ def train(stage: str) -> None:
     source = Path(plan["base"])
     duration = plan["steps"]
     feedback = [Path(p) for p in plan["feedback"]]
+    feedback.extend(Path(p) for p in plan.get("optional_feedback", []) if (Path(p) / "episodes.json").exists())
     out.mkdir()
     seed = 910001
     torch.manual_seed(seed)

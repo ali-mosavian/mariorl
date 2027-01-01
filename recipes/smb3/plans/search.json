@@ -5,6 +5,78 @@
       "seed": 8330000,
       "sims": 10,
       "spec": "ch1t.json",
+      "approaches": {
+        "7-fortress-1": [
+          {
+            "room": "8eb2",
+            "x": 480,
+            "y": 176,
+            "dx": 24,
+            "dy": 35,
+            "enter": 1
+          },
+          {
+            "room": "cbb3",
+            "x": 640,
+            "y": 368,
+            "dx": 28,
+            "dy": 42,
+            "active": true
+          },
+          {
+            "room": "cbb3",
+            "x": 1232,
+            "y": 368,
+            "dx": 24,
+            "dy": 35,
+            "enter": 1
+          },
+          {
+            "room": "8eb2",
+            "x": 848,
+            "y": 368,
+            "dx": 28,
+            "dy": 42,
+            "active": true
+          },
+          {
+            "room": "8eb2",
+            "x": 864,
+            "y": 220,
+            "dx": 28,
+            "dy": 42,
+            "active": true,
+            "suit": 1
+          },
+          {
+            "room": "8eb2",
+            "x": 848,
+            "y": 368,
+            "dx": 24,
+            "dy": 35,
+            "enter": 1,
+            "suit": 1
+          },
+          {
+            "room": "cbb3",
+            "x": 1232,
+            "y": 368,
+            "dx": 28,
+            "dy": 42,
+            "active": true,
+            "suit": 1
+          },
+          {
+            "room": "cbb3",
+            "x": 640,
+            "y": 368,
+            "dx": 24,
+            "dy": 35,
+            "enter": 1,
+            "suit": 1
+          }
+        ]
+      },
       "climb": false,
       "boss": false
     },
@@ -53,6 +125,7 @@
       "seed": 8390000,
       "sims": 10,
       "spec": "ch6t.json",
+      "require_progress": true,
       "climb": true,
       "boss": true
     },
@@ -508,6 +581,11 @@
         "ch4o",
         "ch5t",
         "ch6t"
+      ],
+      "optional_feedback": [
+        "reserve",
+        "objectives",
+        "sprint"
       ]
     },
     "phase3": {
@@ -690,5 +768,210 @@
     "ch4t",
     "ch5t",
     "ch6t"
-  ]
+  ],
+  "retries": {
+    "reserve": {
+      "attempts": 14,
+      "seed": 8600000
+    },
+    "objectives": {
+      "attempts": 10,
+      "seed": 8710000,
+      "actor": "learn7/policy.pt",
+      "sims": 10,
+      "objectives": {
+        "7-7": {
+          "stop": 1056,
+          "depth": 240,
+          "goals": [
+            {
+              "room": "2fbd",
+              "x": 1376,
+              "y": 332,
+              "dx": 30,
+              "dy": 16,
+              "missing": [
+                86,
+                20,
+                98
+              ],
+              "star": 1,
+              "limit": 1600
+            },
+            {
+              "room": "2fbd",
+              "x": 1424,
+              "y": 284,
+              "dx": 76,
+              "dy": 54,
+              "star": 160,
+              "limit": 1200
+            },
+            {
+              "room": "2fbd",
+              "x": 2650,
+              "dx": 76
+            },
+            {
+              "room": "2fbd",
+              "x": 3010,
+              "y": 336,
+              "dx": 30,
+              "enter": 1
+            },
+            {
+              "room": "a8aa",
+              "x": 400,
+              "y": 384,
+              "dx": 30,
+              "active": true
+            },
+            {
+              "seeks_win": true,
+              "limit": 2400
+            }
+          ],
+          "path": "front4o/7-7.8280002.2fbd.route",
+          "course": "7-7",
+          "boss": false
+        },
+        "8-fortress": {
+          "stop": 3384,
+          "depth": 612,
+          "goals": [
+            {
+              "room": "adba",
+              "x": 3110,
+              "y": 384,
+              "dx": 32,
+              "dy": 12,
+              "active": true,
+              "limit": 900
+            },
+            {
+              "room": "adba",
+              "x": 3054,
+              "y": 347,
+              "dx": 25,
+              "dy": 35,
+              "missing": [
+                191,
+                20,
+                193
+              ],
+              "limit": 1600
+            },
+            {
+              "room": "adba",
+              "x": 3050,
+              "y": 288,
+              "dx": 96,
+              "dy": 75,
+              "switch": true,
+              "limit": 1400
+            },
+            {
+              "room": "adba",
+              "x": 3296,
+              "y": 304,
+              "enter": 1,
+              "switch": true,
+              "limit": 1600
+            },
+            {
+              "room": "7ab8",
+              "x": 3296,
+              "y": 304,
+              "dx": 36,
+              "active": true,
+              "limit": 600
+            },
+            {
+              "room": "7ab8",
+              "x": 3560,
+              "dx": 62,
+              "limit": 1600
+            },
+            {
+              "seeks_win": true,
+              "limit": 4800
+            }
+          ],
+          "path": "front4o/8-fortress.8280009.7ab8.route",
+          "course": "8-fortress",
+          "boss": true
+        }
+      },
+      "require_progress": false
+    },
+    "sprint": {
+      "attempts": 10,
+      "seed": 8730000,
+      "actor": "learn7/policy.pt",
+      "sims": 10,
+      "objectives": {
+        "7-7": {
+          "stop": 0,
+          "depth": 96,
+          "goals": [
+            {
+              "room": "2fbd",
+              "x": 1424,
+              "y": 296,
+              "star": 196,
+              "dx": 96,
+              "dy": 80,
+              "limit": 500
+            },
+            {
+              "room": "2fbd",
+              "x": 1644,
+              "dx": 65,
+              "charged": 100,
+              "star": 145,
+              "limit": 1400
+            },
+            {
+              "room": "2fbd",
+              "x": 2272,
+              "dx": 64,
+              "charged": 63,
+              "star": 56,
+              "limit": 1000
+            },
+            {
+              "room": "2fbd",
+              "x": 2740,
+              "dx": 24,
+              "dy": 66,
+              "y": 300,
+              "limit": 1500
+            },
+            {
+              "room": "2fbd",
+              "x": 3010,
+              "y": 336,
+              "dx": 30,
+              "enter": 1
+            },
+            {
+              "room": "a8aa",
+              "x": 400,
+              "y": 384,
+              "dx": 30,
+              "active": true
+            },
+            {
+              "seeks_win": true,
+              "limit": 2400
+            }
+          ],
+          "path": "objectives/7-7.8710004.01.route",
+          "course": "7-7",
+          "boss": false
+        }
+      },
+      "require_progress": true
+    }
+  }
 }

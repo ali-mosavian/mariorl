@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from recipe_io import read
@@ -18,6 +19,10 @@ from smb3.overworld import finish
 from smb3.policy import actor
 from smb3.traces import SAMPLE
 from smb3.traces import record
+
+
+class CampaignMiss(Exception):
+    pass
 
 
 def preserve(model: Path, folder: Path, limit: int) -> list[dict]:
@@ -40,7 +45,8 @@ def preserve(model: Path, folder: Path, limit: int) -> list[dict]:
             previous = network.action(state)
             record(live, state, previous, game.hold(previous, FRAME_SKIP))
         won, extra = finish(game, course)
-        assert won, course.name
+        if not won:
+            raise CampaignMiss(course.name)
         path = folder / (course.name + ".campaign.samples")
         path.write_bytes(live)
         frames = int(np.frombuffer(live, dtype=SAMPLE)["frames"].sum())
@@ -51,13 +57,32 @@ def preserve(model: Path, folder: Path, limit: int) -> list[dict]:
     return rows
 
 
+def capture(model: Path, folder: Path) -> list[dict]:
+    if folder.exists():
+        raise FileExistsError(folder)
+    with TemporaryDirectory(dir=folder.parent) as tmp:
+        try:
+            rows = preserve(model, Path(tmp), 12000)
+        except CampaignMiss as miss:
+            print("First-life loss on", miss, file=sys.stderr)
+            raise SystemExit(3) from miss
+        Path(tmp).rename(folder)
+    return rows
+
+
 def main() -> None:
-    model, base, out = map(Path, sys.argv[1:4])
-    out.mkdir()
-    new = preserve(model, out, 12000)
+    model, base, out = sys.argv[1:4]
+    base, out = Path(base), Path(out)
+    if model == "--primary":
+        out.mkdir()
+        new = []
+        omit = "timing"
+    else:
+        new = capture(Path(model), out)
+        omit = "campaign"
     rows = read(base / "catalog.json")
     for r in rows:
-        if r["kind"] == "campaign":
+        if r["kind"] == omit:
             continue
         dst = out / r["file"]
         dst.hardlink_to(base / r["file"])

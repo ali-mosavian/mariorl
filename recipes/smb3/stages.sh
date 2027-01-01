@@ -12,6 +12,10 @@ execute() {
     "$python" -u "$recipe/$program.py" "$@"
 }
 
+require_campaign_loss() {
+    if [[ $1 != 3 ]]; then exit "$1"; fi
+}
+
 search() {
     local cohort
     for cohort in "$@"; do
@@ -59,6 +63,11 @@ case "${1:?Supply a stage}" in
         execute refit learn7
         search ch4t ch4o ch5t ch6t
         execute keeper ch4t ch4o ch5t ch6t
+        for round in reserve objectives sprint; do
+            search "$round"
+            if [[ -d $round ]]; then execute keeper "$round"; fi
+        done
+        execute curriculum verify --workers "$workers"
         execute refit learn8
         ;;
     timing)
@@ -75,9 +84,23 @@ case "${1:?Supply a stage}" in
         execute campaign_data world1-teacher complete105 live-data
         execute live_fit complete105/policy.pt live-data live-a
         execute live_fit live-a/candidate.pt live-data live-b --steps 6300 --rounds 30 --rate 0.000035
-        execute live_continue live-b/candidate.pt live-data live-replay
-        execute live_merge live-b/candidate.pt live-replay live-merged
-        execute live_fit live-b/candidate.pt live-merged live-e --steps 0 --rounds 25
+        if execute live_continue live-b/candidate.pt live-data live-replay; then
+            execute live_merge live-b/candidate.pt live-replay live-merged
+            execute live_fit live-b/candidate.pt live-merged live-e --steps 0 --rounds 25
+        else
+            require_campaign_loss "$?"
+            # Secure the standard starts and the campaign before adding delayed starts back.
+            execute live_continue --primary live-data live-primary
+            execute live_fit live-b/candidate.pt live-primary live-main --steps 4200 --rounds 40 --rate 0.00006
+            execute near_margin live-main/candidate.pt live-primary live-main2 --size 768 --margin 0.006 --steps 60
+            execute live_continue live-main2/candidate.pt live-data live-all2
+            execute live_merge live-main2/candidate.pt live-all2 live-renewed2
+            execute live_fit live-main2/candidate.pt live-renewed2 live-blend2 --steps 12600 --rounds 40 --rate 0.00006
+            execute near_margin live-blend2/candidate.pt live-renewed2 live-aligned --steps 60
+            execute live_merge live-aligned/candidate.pt live-renewed2 live-converged
+            execute near_margin live-aligned/candidate.pt live-converged live-e --steps 35
+        fi
+        test -f live-e/policy.pt
         execute record_policy live-e --campaign
         execute calibrate live-e campaign105 world1-teacher
         ;;
@@ -89,9 +112,17 @@ case "${1:?Supply a stage}" in
         execute recovery_set real-anchors paired-repair corrections-a 48 protected
         execute live_fit campaign105/policy.pt corrections-a repair-a --steps 12600 --rounds 25 --rate 0.00006
         execute live_fit repair-a/candidate.pt protected repair-b --steps 6300 --rounds 30 --rate 0.000035
-        execute live_merge repair-b/candidate.pt real-anchors aligned-c
+        actor=repair-b/candidate.pt
+        execute live_merge "$actor" real-anchors aligned-c || {
+            require_campaign_loss "$?"
+            execute live_fit "$actor" protected repair-careful --steps 12600 --rounds 80 --rate 0.000075
+            execute near_margin repair-careful/candidate.pt protected repair-margin --steps 80 --size 1024 --margin 0.012
+            actor=repair-margin/candidate.pt
+            execute live_merge "$actor" real-anchors aligned-c
+        }
         execute recovery_set aligned-c paired-repair corrections-c 48 protected-c
-        execute near_margin repair-b/candidate.pt protected-c repair-e --steps 35
+        execute near_margin "$actor" protected-c repair-e --steps 35
+        test -f repair-e/policy.pt
         execute record_policy repair-e --campaign
         execute calibrate repair-e recovered105 world1-teacher paired-repair
         execute verify recovered105 recovered105/check "$workers" 0

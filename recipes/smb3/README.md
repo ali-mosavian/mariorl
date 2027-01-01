@@ -78,6 +78,10 @@ bash "$R/stages.sh" recovery
 python "$R/evaluate_frozen.py" --fit recovered105 --workers 32 --out recovered105/trials
 ```
 
+A fresh Linux rerun reproduced all 3,232 teacher attempts and the 69/105 imitation policy. The first 26 checkpoints matched exactly. Replacing the Mac worker changed some floating-point values in the fourth round. All 603 action sequences and visit records in that batch still matched. The first 500M ended at 69/105 on Linux.
+
+The goals stage retries missing courses with additional searches. If the policy loses a World 1 course, the campaign and recovery stages refit the standard starts before restoring the timing examples. Repeating those stages from the regenerated 105-course model reproduced the final weights. The greedy network cleared 105/105 independent starts and nine World 1 courses from power-on in 23,687 frames.
+
 The original imitation policy cleared 69/105. The first 500M reached 70. Further seeded searches, intermediate goals, rehearsal and recovery training reached 105/105. [Per-level checks](reference/levels.csv) distinguish the individual starts from the continuous game. In a separate playthrough MCTS with the policy and value heads plus a map controller cleared 103 encounters on one life. Two optional fights were skipped. The network alone was also verified from power-on through World 1.
 
 ## Time bonus

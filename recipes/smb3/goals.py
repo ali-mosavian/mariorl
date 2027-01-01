@@ -43,6 +43,7 @@ class Goal:
     dx: int = 18
     dy: int = 30
     suit: int = 0
+    star: int = 0
     switch: bool = False
     enter: int = 0
     active: bool = False
@@ -69,6 +70,9 @@ class Goal:
             score += 18 * changed
         power = r[0xED]
         switch, flight, charge = r[0x567], r[0x56E], r[0x3DD]
+        if self.star:
+            score += int(r[0x553]) / 12
+            p.key += (int(r[0x553]) // 8,)
         if self.switch:
             score += 14 * bool(switch) + switch / 64
         if self.suit:
@@ -100,6 +104,7 @@ class Goal:
             and changed
             and (not self.active or not s.transit)
             and (not self.ground or s.grounded)
+            and int(r[0x553]) >= self.star
             and power >= self.suit
             and (not self.switch or bool(switch))
             and (not self.flying or bool(flight))
@@ -197,7 +202,9 @@ def solve(level: Start, path: Path, out: Path, index: int, seed: int, spec: dict
     plans = 0
     won = False
     live = extra = b""
-    for j, config in enumerate(spec["goals"]):
+    # Rebuild missing prerequisites without changing downstream goal numbers.
+    approach = spec.get("approach", [])
+    for j, config in enumerate(approach + spec["goals"], start=-len(approach)):
         goal = task.goal = Goal(**config, climb=spec.get("climb", False), boss=spec.get("boss", False))
         task.waypoint = None if goal.x < 0 else (goal.room, goal.x, goal.y)
         task.hits = []
