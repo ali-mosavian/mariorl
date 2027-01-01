@@ -1,4 +1,5 @@
 #include "mario_single_env.h"
+#include "frame_budget.h"
 
 #include <cstring>
 #include <map>
@@ -64,6 +65,7 @@ MarioSingleEnv::~MarioSingleEnv() {
 }
 
 void MarioSingleEnv::emulate_frame(const uint8_t nes_action) {
+    FrameBudget::charge(false);
     tls_instance = &instance_;
     instance_.jsReturn = nes_action;
 
@@ -77,6 +79,7 @@ void MarioSingleEnv::emulate_frame(const uint8_t nes_action) {
 }
 
 void MarioSingleEnv::emulate_frame_render(const uint8_t nes_action) {
+    FrameBudget::charge(true);
     tls_instance = &instance_;
     instance_.jsReturn = nes_action;
 

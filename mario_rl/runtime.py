@@ -20,6 +20,7 @@ import numpy as np
 import torch
 
 from .game import rom_path
+from .throughput import Monitor
 
 MILESTONE = 10_000_000
 
@@ -52,7 +53,9 @@ def write_json(path: Path, obj: Any) -> None:
 
 
 class Run:
-    def __init__(self, out: Path, workers: int, validate_rom: Callable[[], str] = rom_path) -> None:
+    def __init__(
+        self, out: Path, workers: int, validate_rom: Callable[[], str] = rom_path, *, monitor: bool = False
+    ) -> None:
         validate_rom()
         self.start = time.monotonic_ns()
         self.out = out
@@ -67,6 +70,7 @@ class Run:
         self.pool = ProcessPoolExecutor(workers, mp_context=ctx, initializer=initialize, initargs=(self.raw, self.cpu))
         self.stages = []
         self.milestones = {}
+        self.monitor = Monitor(out / "throughput.csv", self.meter, self.start) if monitor else None
 
     @property
     def elapsed(self) -> float:
@@ -122,5 +126,7 @@ class Run:
 
     def close(self) -> None:
         self.pool.shutdown(cancel_futures=True)
+        if self.monitor is not None:
+            self.monitor.close()
         self.log()
         native.measure(np.zeros(4, np.uint64))

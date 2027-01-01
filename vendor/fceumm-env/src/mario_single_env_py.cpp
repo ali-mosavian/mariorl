@@ -1,4 +1,5 @@
 #include "mario_single_env.h"
+#include "frame_budget.h"
 #include "nn/encoder.h"
 #include "nn/matvec.h"
 
@@ -28,6 +29,14 @@ PYBIND11_MODULE(mario_single_env, m) {
         module.attr("_frames") = counter;
         bind_meter(counter.mutable_data());
     }, py::arg("counter").noconvert());
+
+    py::register_exception<FrameLimit>(m, "FrameLimit");
+    py::class_<FrameBudget>(m, "FrameBudget")
+        .def(py::init<uint64_t>())
+        .def_static("timed", &FrameBudget::timed)
+        .def_readonly("used", &FrameBudget::used)
+        .def_readonly("rendered", &FrameBudget::rendered)
+        .def("run", &FrameBudget::run<py::function>);
 
     py::class_<MarioSingleEnv> console(m, "MarioSingleEnv");
     console
