@@ -1,3 +1,4 @@
+#include "smb3/simulation.h"
 #include "smb3/tree.h"
 #include <pybind11/native_enum.h>
 
@@ -24,22 +25,19 @@ static py::tuple scene(const MarioSingleEnv &env) {
 }
 
 class Course {
-    MarioSingleEnv &env;
     Simulator sim;
     py::function proposals, edge, visit, random, range;
 
   public:
     Course(MarioSingleEnv &env, bool render, const py::object &rollouts)
-        : env(env), sim(env, render, rollouts.attr("actor")), proposals(rollouts.attr("proposals")),
+        : sim(env, render, rollouts.attr("actor")), proposals(rollouts.attr("proposals")),
           edge(rollouts.attr("edge")), visit(rollouts.attr("visit")), random(rollouts.attr("rng").attr("random")),
           range(rollouts.attr("rng").attr("randrange")) {}
 
     bool guided() const { return sim.guided(); }
 
-    py::list propose(const py::object &position) const {
-        auto moves = proposals(position).cast<py::list>();
-        if (moves.size() != width) throw std::invalid_argument("Incomplete search proposals");
-        return moves;
+    Proposals propose(const py::object &position) const {
+        return {proposals(position).cast<py::list>(), guided()};
     }
 
     int sample() const {
@@ -47,10 +45,10 @@ class Course {
         return range(width).cast<int>();
     }
 
-    void expand(const Node &parent, int slot, Node &child) {
+    void expand(Node &parent, int slot, Node &child) {
         auto &start = parent.position;
-        env.load_state(start.attr("snapshot").cast<py::array_t<uint8_t, py::array::c_style>>());
-        auto segment = sim.advance(parent.proposals[slot].cast<py::bytes>(), start.attr("previous").cast<uint8_t>());
+        auto root = start.attr("snapshot").cast<py::array_t<uint8_t, py::array::c_style>>();
+        auto segment = sim.advance(parent.proposals, slot, root, start.attr("previous").cast<uint8_t>());
         child.terminal = segment.end != Signal::play;
         child.position = edge(start, segment.data(), segment.controls(), segment.end);
     }

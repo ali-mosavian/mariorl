@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 from typing import Never
 
+import mario_single_env as native
 import numpy as np
 import pytest
 from mario_single_env import MarioSingleEnv
@@ -89,3 +90,39 @@ def test_native_mapped_search_keeps_all_simulated_controls_and_stalls(monkeypatc
     data.validate()
     assert trace.counts == {"STALL": 2, "CUTOFF": 14}
     assert data.steps["frames"].sum() == 936
+
+
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+@pytest.mark.parametrize("guided", (False, True))
+def test_sibling_proposals_replayed_identical_frames_before_their_first_different_button(guided: bool) -> None:
+    class Runner:
+        def action(self, state: bytes) -> int:
+            return smb3.RUN
+
+        def value(self, state: bytes) -> float:
+            return 0.6
+
+    game = smb3.Console()
+    boot(game)
+    course, _ = enter(game)
+    root = game.save()
+    rendered = smb3.Console(render=True)
+    rendered.restore(root)
+    actor = Runner() if guided else None
+    expected, actual = CourseTrace(), CourseTrace()
+    full = plan(rendered, course, 0, random.Random(42), expected, actor)
+    counter = np.zeros(4, np.uint64)
+    native.measure(counter)
+    try:
+        choice = plan(game, course, 0, random.Random(42), actual, actor)
+    finally:
+        native.measure(np.zeros(4, np.uint64))
+
+    assert choice.pads == full.pads
+    np.testing.assert_array_equal(choice.snapshot, full.snapshot)
+    np.testing.assert_array_equal(game.save(), rendered.save())
+    data = actual.archive(b"")
+    assert data.pack() == expected.archive(b"").pack()
+    assert actual.counts == expected.counts
+    assert 0 < counter[0] < data.steps["frames"].sum()
+    assert counter[1] == 0

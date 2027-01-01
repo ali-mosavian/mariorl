@@ -4,15 +4,15 @@
 #include <vector>
 
 #include "../search/tree.h"
-#include "simulation.h"
+#include "proposals.h"
 
 namespace smb3 {
 
-constexpr int width = 7, depth = 3, simulations = 16;
+constexpr int depth = 3, simulations = 16;
 
 struct Node : mcts::Branch<Node, width> {
     py::object position;
-    py::list proposals;
+    Proposals proposals;
     bool terminal = false;
 
     int first_untried() const {

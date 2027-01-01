@@ -1,29 +1,8 @@
 #pragma once
 
-#include "observation.h"
+#include "proposals.h"
 
 namespace smb3 {
-
-constexpr int chunk = 6;
-
-struct Sample {
-    Observation observation;
-    uint8_t pad, frames;
-};
-static_assert(sizeof(Sample) == sizeof(Observation) + 2);
-
-struct Segment {
-    std::array<Sample, chunk> samples;
-    std::array<uint8_t, chunk * frame_skip> pads;
-    int decisions = 0, frames = 0;
-    Signal end = Signal::play;
-
-    py::bytes data() const {
-        return py::bytes(reinterpret_cast<const char *>(samples.data()), decisions * sizeof(Sample));
-    }
-
-    py::bytes controls() const { return py::bytes(reinterpret_cast<const char *>(pads.data()), frames); }
-};
 
 class Simulator {
     MarioSingleEnv &env;
@@ -36,15 +15,23 @@ class Simulator {
 
     bool guided() const { return !policy.is_none(); }
 
-    Segment advance(const py::bytes &proposal, uint8_t previous) {
-        const auto n = PyBytes_GET_SIZE(proposal.ptr());
-        if (n != chunk && (n || !guided())) throw std::invalid_argument("Invalid controller sequence");
-        const auto *sequence = reinterpret_cast<const uint8_t *>(PyBytes_AS_STRING(proposal.ptr()));
-        Segment result;
+    Segment advance(Proposals &moves, int slot, const py::array_t<uint8_t, py::array::c_style> &root,
+                    uint8_t previous) {
+        auto move = moves.take(slot);
+        Segment result{};
+        if (move.prefix) {
+            env.load_search_state(move.prefix->state);
+            result = move.prefix->segment;
+            previous = result.pads[result.frames - 1];
+        } else {
+            env.load_state(root);
+        }
         while (result.decisions < chunk && result.end == Signal::play) {
             auto &sample = result.samples[result.decisions];
             sample.observation = observe(env, previous);
-            sample.pad = n ? sequence[result.decisions] : policy(sample.observation.bytes()).cast<uint8_t>();
+            sample.pad = move.buttons ? (*move.buttons)[result.decisions]
+                                      : policy(sample.observation.bytes()).cast<uint8_t>();
+            if (!render) moves.share(env, result, sample.pad);
             sample.frames = 0;
             do {
                 result.pads[result.frames++] = sample.pad;
@@ -56,6 +43,7 @@ class Simulator {
             previous = sample.pad;
             ++result.decisions;
         }
+        if (!render) moves.share(env, result, std::nullopt);
         return result;
     }
 };
