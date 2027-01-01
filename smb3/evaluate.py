@@ -34,11 +34,13 @@ from .scenarios import perturb
 from .teacher import starts
 
 
-def greedy(game: Console, course: Course, policy: Actor, *, delay: int = 0, mistake: int | None = None) -> dict:
+def greedy(
+    game: Console, course: Course, policy: Actor, *, delay: int = 0, mistake: int | None = None, limit: int = LIMIT
+) -> dict:
     game.hold(0, delay)
     previous = frames = 0
     changed = False
-    for decision in range(LIMIT // FRAME_SKIP):
+    for decision in range(limit // FRAME_SKIP):
         if game.signal():
             break
         pad = policy.action(observe(game, previous))
@@ -61,10 +63,10 @@ def greedy(game: Console, course: Course, policy: Actor, *, delay: int = 0, mist
     )
 
 
-def play(path: Path, start: Start, delay: int, mistake: int | None) -> dict:
+def play(path: Path, start: Start, delay: int, mistake: int | None, limit: int = LIMIT) -> dict:
     game = Console(render=True)
     game.load(start.state)
-    return greedy(game, start.course, actor(path), delay=delay, mistake=mistake)
+    return greedy(game, start.course, actor(path), delay=delay, mistake=mistake, limit=limit)
 
 
 def continuous(path: Path) -> dict:

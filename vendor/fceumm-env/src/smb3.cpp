@@ -27,11 +27,13 @@ static py::tuple scene(const MarioSingleEnv &env) {
 class Course {
     Simulator sim;
     Continuation &continuation;
+    const int stride;
     py::function proposals, edge, visit, random, range;
 
   public:
     Course(MarioSingleEnv &env, bool render, const py::object &rollouts, Continuation &continuation)
         : sim(env, render, rollouts.attr("actor")), continuation(continuation),
+          stride(rollouts.attr("stride").cast<int>()),
           proposals(rollouts.attr("proposals")), edge(rollouts.attr("edge")), visit(rollouts.attr("visit")),
           random(rollouts.attr("rng").attr("random")),
           range(rollouts.attr("rng").attr("randrange")) {}
@@ -70,7 +72,7 @@ class Course {
         if (counts.follow) stats["follow"] = 1;
         if (counts.repair) stats["repairs"] = 1;
         const auto &path = trial.path;
-        int n = entire ? path.length : 1;
+        int n = entire ? path.length : std::clamp(stride, 1, path.length);
         const auto &chosen = *path.nodes[n];
         if (chosen.cursor) continuation.keep(chosen.cursor, chosen.position.attr("snapshot").cast<Snapshot>());
         py::tuple pads(n);

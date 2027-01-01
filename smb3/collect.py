@@ -15,6 +15,7 @@ from .episode import search
 from .episode import verify
 from .game import Console
 from .game import Signal
+from .navigation import Navigator
 from .overworld import Course
 from .search import SIMULATIONS
 from .search import Guide
@@ -41,13 +42,23 @@ class Trial:
     mistake: int | None = None
 
 
-def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: int = 0) -> tuple[dict, bytes]:
+def collect(
+    start: Start,
+    trial: Trial,
+    actor: Guide | None,
+    *,
+    teacher_plans: int = 0,
+    trace: Trace | None = None,
+    navigator: Navigator | None = None,
+    opening: bytes = b"",
+) -> tuple[dict, bytes]:
     game = Console()
     game.load(start.state)
     if game.hold(0, trial.delay) != trial.delay or game.signal():
         raise RuntimeError(f"Lost control before the start of {start.course.name}")
     initial = game.save().tobytes()
-    trace = Trace()
+    if trace is None:
+        trace = Trace()
     pads = search(
         game,
         start.course,
@@ -58,6 +69,8 @@ def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: i
         budget=trial.budget,
         simulations=trial.simulations,
         max_plans=teacher_plans,
+        navigator=navigator,
+        opening=opening,
         mistake=trial.mistake,
     )
     won, extra, live = verify(initial, start.course, pads, game.save())
@@ -71,6 +84,12 @@ def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: i
         result = Result.CUTOFF
     else:
         result = Result.STALL
+    return package(start, trial, trace, result, live, len(extra))
+
+
+def package(
+    start: Start, trial: Trial, trace: Trace, result: Result, live: bytes, transition: int
+) -> tuple[dict, bytes]:
     data = trace.archive(live)
     row = dict(
         index=trial.index,
@@ -80,8 +99,8 @@ def collect(start: Start, trial: Trial, actor: Guide | None, *, teacher_plans: i
         changed=bool(trace.counts["mistake"]),
         seed=trial.seed,
         result=result.name,
-        frames=len(pads),
-        transition=len(extra),
+        frames=int(data.live["frames"].sum()),
+        transition=transition,
         visits=len(data.visits),
         decisions=len(data.steps),
         branch_frames=int(data.steps["frames"].sum()),

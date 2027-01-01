@@ -9,6 +9,8 @@ import numpy as np
 
 from .game import FRAME_SKIP
 from .game import Console
+from .moves import CHUNK
+from .navigation import Navigator
 from .observation import Scene
 from .observation import observe
 from .overworld import Course
@@ -22,6 +24,10 @@ from .traces import Trace
 from .traces import record
 
 LIMIT = 6400
+
+
+class ReplayMismatch(RuntimeError):
+    pass
 
 
 @dataclass(slots=True, frozen=True)
@@ -49,13 +55,28 @@ def search(
     simulations: int = SIMULATIONS,
     max_plans: int = 1024,
     mistake: int | None = None,
+    navigator: Navigator | None = None,
+    opening: bytes = b"",
 ) -> bytes:
+    if opening and (not teacher or len(opening) >= budget or len(opening) % FRAME_SKIP):
+        raise ValueError("A resumed search needs a complete, nonterminal teacher prefix")
+    if navigator and (not teacher or actor is not None):
+        raise ValueError("Room navigation is for the imitation teacher")
     if mistake is not None and (actor is None or teacher or mistake < 1):
         raise ValueError("A forced mistake needs a positive decision index in guided self-play")
     interrupt = budget if mistake is None else min(budget, mistake * FRAME_SKIP)
     rng = random.Random(seed)
     pads = bytearray()
     anchors = [Mark(0, game.save(), Scene.read(game))]
+    for offset in range(0, len(opening), CHUNK * FRAME_SKIP):
+        segment = opening[offset : offset + CHUNK * FRAME_SKIP]
+        game.replay(segment)
+        pads.extend(segment)
+        if game.signal():
+            raise ValueError("Teacher prefix ended before the search could resume")
+        anchors.append(Mark(len(pads), game.save(), Scene.read(game)))
+    if opening:
+        trace.counts["opening"] = len(opening)
     stalled = 0
     for _ in range(max_plans if teacher else budget):
         anchor = anchors[-1]
@@ -70,8 +91,15 @@ def search(
             anchors.append(Mark(len(pads), game.save(), Scene.read(game)))
             stalled = 0
             continue
-        choice = plan(game, course, pads[-1] if pads else 0, rng, trace, actor, simulations, stalled=stalled)
-        moving = advanced(anchor.scene, choice.scene) if teacher else not stationary(anchor.scene, choice.scene)
+        focus = navigator.focus(game, anchor.scene) if navigator else None
+        choice = plan(
+            game, course, pads[-1] if pads else 0, rng, trace, actor, simulations, stalled=stalled, focus=focus
+        )
+        moving = (
+            advanced(anchor.scene, choice.scene)
+            if teacher and not focus
+            else not stationary(anchor.scene, choice.scene)
+        )
         stalled = 0 if moving else stalled + 1
         if teacher and (not choice.safe or stalled >= 10):
             del anchors[max(1, len(anchors) - stalled - rng.randint(2, 8)) :]
@@ -117,6 +145,6 @@ def verify(start: bytes, course: Course, inputs: bytes, expected: np.ndarray) ->
     game.load(start)
     live = play_inputs(game, inputs)
     if not np.array_equal(game.save(), expected):
-        raise RuntimeError(f"Rendered replay diverged on {course.name}")
+        raise ReplayMismatch(f"Rendered replay diverged on {course.name}")
     won, extra = finish(game, course)
     return won, extra, live

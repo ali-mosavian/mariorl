@@ -1,8 +1,8 @@
 # Super Mario Bros. 3
 
-Train one network for World 1. It controls the six numbered stages, fortress, moving encounter and airship. A separate controller reads the map, follows roads and advances dialogue. The campaign starts at power-on and ends on the first failure or entry into World 2.
+Train one network from independent starts across eight worlds or from a continuous World 1 campaign. A separate controller handles the map and dialogue.
 
-## From scratch
+## Setup
 
 Use the repository's [setup](../README.md#run) and your own NES ROM. Only `SMB3_ROM` is needed for these targets. The ROM SHA-256 is `6ea0777ca520ba7ad7b0ea0f6452140d59aa0b1dffe5045cb1e8020dde10c267`.
 
@@ -10,6 +10,41 @@ Use the repository's [setup](../README.md#run) and your own NES ROM. Only `SMB3_
 export SMB3_ROM=/absolute/path/to/super-mario-bros-3.nes
 export SMB3_RUN="$PWD/build/smb3"
 make setup
+```
+
+## All worlds
+
+The teacher selects a world and cursor position before entering each stage. The game loads the room and opponents. Mario starts small. A clear counts only after a rendered replay matches the search state and the game confirms the exit. Course totals include map encounters. These starts measure individual stages, not a single life from power-on.
+
+Run one survey on each host with the same seed, frame total and shares. Set `--shard` to 0, 1 and 2 respectively. The global total includes building the catalog on every host, MCTS, opening replays and rendered verification. A restore costs no emulated frames. A partial rollout at the cutoff contributes no label. All completed visits remain available for training.
+
+```sh
+python -m smb3.survey --out part-0 --shard 0 --shares 4 2 1 --frames 40000000 --plans 320 --seed 300001
+python -m smb3.dataset --out demos part-0 part-1 part-2
+python -m smb3.pretrain --source demos --out fitted --device cuda
+python -m smb3.benchmark --source demos --policy fitted/policy.pt --out evaluation --frames 5000000
+```
+
+Gather the three output directories on the learner before merging. For one host, omit `--shares` and `--shard` and pass just that directory to the merger. To retry unsolved stages, use a fresh seed and `--weights demos/weights.json --openings demos/openings.json --detours --limit 12000`. Merge all original and retry shards together before fitting. The inputs from a failed run supply a rewindable prefix. They become imitation targets only as part of a complete verified win.
+
+Each fit plots return and greedy clears in `rewards.png`. Selection uses the zero-delay starts. The benchmark spends a separate allowance on unseen delays, larger shifts and forced errors. It excludes a final incomplete attempt from the score. For an overall frame limit, deduct all survey and fit totals from the allowance before benchmarking.
+
+## Timed collection
+
+Use the same future Unix timestamp and duration on every machine. Assign disjoint offsets, for example 0, 32 and 48 for 32, 16 and 8 workers. Start the processes early enough to load the maps and workers before the clock starts.
+
+```sh
+python -m smb3.timed --start "$START" --seconds 300 --slots 56 --offset 0 --workers 32 --out timed-0
+python -m smb3.dataset --out timed-demos timed-0 timed-1 timed-2
+```
+
+`window.json` reports emulator frames during the shared interval. A replay mismatch is logged under `rejected` and excluded from training. Its frames still count. The local monotonic deadline applies inside native rollouts and replay. `timing.json` includes the earlier map setup. `throughput.csv` samples the physical frame meter every half second. Combine simultaneous counts over one wall interval. Rendered frames are a subset of the total.
+
+## World 1 campaign
+
+The campaign starts at power-on and ends on the first failure or entry into World 2.
+
+```sh
 make smb3-teacher
 make smb3-train
 make smb3-selfplay SMB3_ARGS="--seed 20001"

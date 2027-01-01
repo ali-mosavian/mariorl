@@ -126,3 +126,20 @@ def test_recovery_rehearsal_keeps_only_the_immediate_response_but_trains_the_ful
     assert replayed.rehearsal == 1 + count
     assert replayed.steps["state"][1 : replayed.rehearsal, 0].tolist() == list(range(4, count + 4))
     assert sorted(replayed.steps["state"][:, 0]) == list(range(1, count + 7))
+
+
+def test_independent_courses_have_priority_examples_without_claiming_a_campaign_clear() -> None:
+    first = dict(course="first", delay=0, primary=True)
+    second = dict(course="second", delay=0, primary=True)
+    extra = dict(course="first", delay=2)
+    result = Experts.merge(None, [(extra, samples(2)), (first, samples(1)), (second, samples(3))])
+    assert result.campaign == 2 and result.routes == 3
+    assert result.steps["state"][:, 0].tolist() == [1, 3, 2]
+
+
+def test_independent_checkpoint_selection_never_needs_or_implies_a_campaign_result() -> None:
+    from smb3.history import rank
+
+    result = dict(practice=dict(wins=42, reward=0.1))
+    assert rank(result) == (False, 42, 0.1)
+    assert rank(dict(result, held_out=dict(wins=70))) == rank(result)

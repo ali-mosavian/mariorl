@@ -26,8 +26,9 @@ inline Point object(const uint8_t *r, int i) {
 
 inline int target(const uint8_t *r, const CartridgeRam &bank) {
     // Multi-hit actors own the hit counters in cartridge RAM. Their slot can turn into a pickup.
+    const bool arena = r[0x729] == encounter && r[0x22] == 0;
     for (int i = 0; i < 5; ++i)
-        if (r[state + i] == 2 && (bank[0x1cf6 + i] || r[0x729] == encounter)) return i;
+        if (r[state + i] == 2 && (bank[0x1cf6 + i] || arena)) return i;
     return -1;
 }
 

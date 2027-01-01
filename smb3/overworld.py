@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .game import DOWN
@@ -20,12 +21,27 @@ type Cell = tuple[int, int]
 NUMBERED = range(0x03, 0x0D)
 FORTRESS = 0x67
 CASTLE = 0xC9
+PYRAMID = 0x69
+HAND = 0xE6
+FINAL = 0xCC
+MAP_WIDTH = 64
+PANELS = {
+    FORTRESS: "fortress",
+    0xEB: "fortress",
+    CASTLE: "airship",
+    0x68: "desert",
+    PYRAMID: "pyramid",
+    0x5F: "tower",
+    HAND: "hand",
+    FINAL: "castle",
+}
 HORIZONTAL = (0x45, 0xB3)
 VERTICAL = (0x46,)
 ROADS = ((RIGHT, 1, 0, HORIZONTAL), (DOWN, 0, 1, VERTICAL), (UP, 0, -1, VERTICAL), (LEFT, -1, 0, HORIZONTAL))
 MAP_OBJECT_IDS = 0x1F15
 MAP_CONTROL = 13
 IN_STAGE = 3
+EXIT_LIMIT = 3600
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,20 +50,20 @@ class Course:
     cell: Cell
     tile: int
     encounter: int | None = None
+    ordinal: int = 0
 
     @property
     def name(self) -> str:
         if self.encounter is not None:
-            return f"{self.world}-encounter"
-        match self.tile:
-            case t if t in NUMBERED:
-                return f"{self.world}-{t - NUMBERED.start + 1}"
-            case t if t == FORTRESS:
-                return f"{self.world}-fortress"
-            case t if t == CASTLE:
-                return f"{self.world}-airship"
-            case _:
-                raise ValueError(f"Unknown course panel {self.tile:#x}")
+            label = "encounter"
+        elif self.tile in NUMBERED:
+            label = str(self.tile - NUMBERED.start + 1)
+        elif self.tile in PANELS:
+            label = PANELS[self.tile]
+        else:
+            raise ValueError(f"Unknown course panel {self.tile:#x}")
+        suffix = f"-{self.ordinal}" if self.ordinal else ""
+        return f"{self.world}-{label}{suffix}"
 
 
 def location(r: memoryview) -> Cell:
@@ -56,10 +72,11 @@ def location(r: memoryview) -> Cell:
 
 def panel(bank: bytes, cell: Cell) -> int:
     x, y = cell
-    if not (0 <= x < 16 and 0 <= y < 12):
+    if not (0 <= x < MAP_WIDTH and 0 <= y < 12):
         return -1
-    # The visible world map follows one 15-row screen of padding.
-    return bank[(15 + y) * 16 + x]
+    # Each page stores 15 rows of padding followed by 12 playable rows.
+    page, column = divmod(x, 16)
+    return bank[(27 * page + 15 + y) * 16 + column]
 
 
 def route(bank: bytes, start: Cell) -> tuple[Cell, bytes]:
@@ -106,14 +123,20 @@ def boot(game: Console) -> bytes:
     raise RuntimeError("Title did not reach the map")
 
 
-def interception(game: Console) -> Course:
-    x, y = location(game.ram)
-    bank = game.cartridge()
+def objects(bank: bytes) -> Iterator[tuple[int, int, Cell]]:
     for i in range(14):
-        px = bank[0x1EF9 + i] + (bank[0x1F07 + i] << 8)
-        if bank[MAP_OBJECT_IDS + i] and px == x * 16 and bank[0x1EEB + i] == y * 16:
-            return Course(game.world, (x, y), panel(bank, (x, y)), i)
-    raise RuntimeError(f"No map opponent at {(x, y)}")
+        if kind := bank[MAP_OBJECT_IDS + i]:
+            px = bank[0x1EF9 + i] + (bank[0x1F07 + i] << 8)
+            yield i, kind, (px // 16, bank[0x1EEB + i] // 16)
+
+
+def interception(game: Console) -> Course:
+    cell = location(game.ram)
+    bank = game.cartridge()
+    for i, _, position in objects(bank):
+        if position == cell:
+            return Course(game.world, cell, panel(bank, cell), i)
+    raise RuntimeError(f"No map opponent at {cell}")
 
 
 def enter(game: Console) -> tuple[Course, bytes]:
@@ -162,10 +185,13 @@ def finish(game: Console, course: Course) -> tuple[bool, bytes]:
     inputs = bytearray()
     r = game.ram
     exited = rescued = False
-    for i in range(3600):
+    for i in range(EXIT_LIMIT):
         if game.signal() == Signal.DEATH:
             return False, bytes(inputs)
         if r[0x14]:
+            if course.tile == FINAL and r[0x78D]:
+                game.step(0)
+                return True, bytes(inputs) + b"\0"
             exited = True
             rescued |= bool(r[0x73C])
         if ready(r):

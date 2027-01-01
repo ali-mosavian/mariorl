@@ -11,7 +11,7 @@ from mario_rl.runtime import write_json
 
 def rank(summary: dict) -> tuple[bool, int, float]:
     wins = sum(summary[k]["wins"] for k in ("practice", "additional", "correction") if k in summary)
-    return summary["campaign"]["completed"], wins, summary["practice"]["reward"]
+    return summary.get("campaign", {}).get("completed", False), wins, summary["practice"]["reward"]
 
 
 @dataclass(slots=True)
@@ -19,6 +19,7 @@ class History:
     out: Path
     checkpoints: list[dict] = field(default_factory=list)
     rounds: list[dict] = field(default_factory=list)
+    title: str = "SMB3  /  World 1"
 
     def evaluate(self, label: str, checkpoint: Path, summary: dict) -> None:
         self.checkpoints.append(dict(label=label, path=str(checkpoint.relative_to(self.out)), **summary))
@@ -38,7 +39,7 @@ class History:
 
         write_json(self.out / "history.json", dict(checkpoints=self.checkpoints, rounds=self.rounds))
         fig, (reward, cleared) = plt.subplots(2, 1, figsize=(11, 6.5), layout="constrained", sharex=True)
-        fig.suptitle("SMB3  /  World 1", fontsize=16, fontweight="bold")
+        fig.suptitle(self.title, fontsize=16, fontweight="bold")
         reward.set(ylabel="Mean return", ylim=(-1.05, 1.05), yticks=[-1, -0.5, 0, 0.5, 1])
         reward.set_title("Clear +1     Death −1     Unfinished 0", fontsize=10)
         cleared.set(ylabel="Clear rate", ylim=(-0.03, 1.04))

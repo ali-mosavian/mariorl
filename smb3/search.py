@@ -15,6 +15,7 @@ from mario_rl.outcomes import Result
 from .game import Console
 from .game import Signal
 from .moves import propose
+from .navigation import Focus
 from .observation import Scene
 from .observation import observe
 from .overworld import Course
@@ -67,11 +68,13 @@ def stationary(start: Scene, end: Scene) -> bool:
     )
 
 
-def evaluate(start: Scene, leaf: Node) -> tuple[Result, float]:
+def evaluate(start: Scene, leaf: Node, focus: Focus | None = None) -> tuple[Result, float]:
     if leaf.terminal is not None:
         return leaf.terminal, 1.0 if leaf.terminal == Result.WIN else -1.0
     end = leaf.scene
     score = progress(start, end)
+    if focus is not None:
+        score = focus.score(start, end, score)
     if leaf.estimate is not None:
         score = 0.75 * score + 0.25 * leaf.estimate
     stalled = stationary(start, end)
@@ -93,8 +96,16 @@ class Rollouts:
     rng: random.Random
     trace: Trace
     actor: Guide | None
+    focus: Focus | None
+
+    @property
+    def stride(self) -> int:
+        # Leave one segment of lookahead after committing to a safe route.
+        return DEPTH - 1 if self.focus is not None else 1
 
     def proposals(self, parent: Node) -> list[bytes]:
+        if self.focus is not None:
+            return self.focus.proposals(parent.scene, parent.previous, self.rng)
         return propose(parent.scene, parent.previous, self.rng, guided=self.actor is not None)
 
     def edge(self, parent: Node, data: bytes, pads: bytes, signal: Signal) -> Node:
@@ -112,7 +123,7 @@ class Rollouts:
         if self.actor is not None and leaf.terminal is None and leaf.estimate is None:
             leaf.estimate = self.actor.value(observe(self.game, leaf.previous))
             self.trace.counts["values"] += 1
-        outcome, score = evaluate(root.scene, leaf)
+        outcome, score = evaluate(root.scene, leaf, self.focus)
         self.trace.visit(leaf.edge, outcome, score)
         return score, outcome == Result.WIN, outcome == Result.STALL
 
@@ -127,9 +138,10 @@ def plan(
     simulations: int = SIMULATIONS,
     *,
     stalled: int = 0,
+    focus: Focus | None = None,
 ) -> Choice:
     root = Node(game.save(), Scene.read(game), previous)
-    rollouts = Rollouts(game, course, rng, trace, actor)
+    rollouts = Rollouts(game, course, rng, trace, actor, focus)
     node, segments, safe, counts = game.planner.plan(game.render, root, rollouts, simulations, stalled)
     trace.counts.update(counts)
     return Choice(b"".join(segments), node.snapshot, node.scene, safe)

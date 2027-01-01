@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import torch
@@ -50,6 +51,7 @@ def fit(
     label: str,
     source: Path | None = None,
     fixed: Experts | None = None,
+    validation: Callable[[Path, Path], dict] | None = None,
 ) -> tuple[Path, Experts]:
     with run.stage(f"{label} targets"):
         data, experts = prepare(traces, run.workers, fixed)
@@ -60,11 +62,18 @@ def fit(
         )
 
     def report(path: Path, row: dict) -> None:
-        result = evaluate(run, path, levels, folder / path.stem, development=source is not None)
+        destination = folder / path.stem
+        result = (
+            validation(path, destination)
+            if validation
+            else evaluate(run, path, levels, destination, development=source is not None)
+        )
         name = "rehearsal" if row["epoch"] == "rehearsal" else f"pass {row['epoch']}"
         history.evaluate(f"{label} {name}", path, result)
-        campaign = result["campaign"]
-        print(f"From power-on   {len(campaign['courses'])} played   reached World {campaign['reached']}", flush=True)
+        if campaign := result.get("campaign"):
+            print(
+                f"From power-on   {len(campaign['courses'])} played   reached World {campaign['reached']}", flush=True
+            )
 
     with run.stage(f"{label} training and validation"):
         latest = train(

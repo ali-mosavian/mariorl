@@ -131,6 +131,13 @@ class Trace:
         self.visits.append((leaf, outcome, score))
         self.counts[outcome.name] += 1
 
+    def truncate(self) -> None:
+        # A limit may interrupt expansion before the leaf receives a score.
+        completed = max((leaf for leaf, _, _ in self.visits), default=-1) + 1
+        del self.edges[completed:]
+        end = self.edges[-1][1] if self.edges else 0
+        del self.samples[end * SAMPLE.itemsize :]
+
     def archive(self, live: bytes) -> Archive:
         return Archive(
             np.frombuffer(self.samples, SAMPLE),

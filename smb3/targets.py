@@ -64,6 +64,10 @@ class Branches:
         )
 
 
+def primary(row: dict) -> bool:
+    return row.get("campaign", False) or row.get("primary", False)
+
+
 @dataclass(frozen=True, slots=True)
 class Experts:
     steps: np.ndarray
@@ -99,7 +103,7 @@ class Experts:
             repairs.append(fixed.steps[fixed.routes : fixed.rehearsal])
             other.append(fixed.steps[fixed.rehearsal :])
             seen.update(fixed.covered)
-        for row, data in sorted(winners, key=lambda pair: not pair[0].get("campaign", False)):
+        for row, data in sorted(winners, key=lambda pair: not primary(pair[0])):
             if row.get("changed"):
                 # The forced decision has been removed. Rehearse one search horizon of
                 # recovery without marking the unperturbed start as demonstrated.
@@ -108,7 +112,7 @@ class Experts:
                 other.append(data)
                 continue
             key = row["course"], row["delay"]
-            if row.get("campaign"):
+            if primary(row):
                 campaign.append(data)
             elif key in seen:
                 other.append(data)
