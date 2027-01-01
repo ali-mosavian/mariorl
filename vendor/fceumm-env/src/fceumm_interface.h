@@ -1,7 +1,6 @@
 // fceumm_interface.h - FCEUMM driver interface and instance management
 //
 // Provides FCEUD_* driver stubs and per-instance state management for FCEUMM.
-// This interface can be reused by both single-instance and vectorized emulators.
 
 #pragma once
 
@@ -36,7 +35,7 @@ struct FCEUMMInstance {
     FCEUContext *ctx = nullptr;
     uint32_t jsReturn = 0;           // joypad state (FCEUI_SetInput points here)
     uint32_t palette_lut[1024] = {}; // RGBX palette LUT
-    uint8_t *fb_ptr = nullptr;       // slice of the shared framebuffer
+    uint8_t *fb_ptr = nullptr;       // RGBX frame
 };
 
 // Thread-local routing for FCEUD_SetPalette (defined in fceumm_interface.cpp)
@@ -61,23 +60,6 @@ void init_fceumm_instance(
 
 // Clean up and destroy an instance
 void destroy_fceumm_instance(FCEUMMInstance &inst);
-
-// ---------------------------------------------------------------------------
-// Framebuffer helpers
-// ---------------------------------------------------------------------------
-
-py::array_t<uint8_t> allocate_framebuffer(
-    int num_envs,
-    int height,
-    int width
-);
-
-void validate_framebuffer(
-    const py::buffer_info &info,
-    int num_envs,
-    int height,
-    int width
-);
 
 // ---------------------------------------------------------------------------
 // Palette-indexed -> RGBX conversion

@@ -138,44 +138,6 @@ void destroy_fceumm_instance(FCEUMMInstance &inst) {
 }
 
 // ---------------------------------------------------------------------------
-// Framebuffer helpers
-// ---------------------------------------------------------------------------
-
-py::array_t<uint8_t> allocate_framebuffer(
-    int num_envs,
-    int height,
-    int width
-) {
-    return py::array_t<uint8_t, py::array::c_style>({num_envs, height, width, 4});
-}
-
-void validate_framebuffer(
-    const py::buffer_info &info,
-    int num_envs,
-    int height,
-    int width
-) {
-    if (info.ndim != 4)
-        throw std::runtime_error("Framebuffer must be 4-dimensional");
-
-    if (info.shape[0] != num_envs ||
-        info.shape[1] != height ||
-        info.shape[2] != width ||
-        info.shape[3] != 4)
-        throw std::runtime_error(
-            "Framebuffer shape must be (" + std::to_string(num_envs) + ", " +
-            std::to_string(height) + ", " + std::to_string(width) + ", 4)"
-        );
-
-    // Verify C-contiguous layout
-    if (info.strides[0] != height * width * 4 ||
-        info.strides[1] != width * 4 ||
-        info.strides[2] != 4 ||
-        info.strides[3] != 1)
-        throw std::runtime_error("Framebuffer must be C-contiguous");
-}
-
-// ---------------------------------------------------------------------------
 // Palette conversion
 // ---------------------------------------------------------------------------
 
