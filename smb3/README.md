@@ -34,9 +34,9 @@ make smb3-selfplay SMB3_HOST=tinytim SMB3_ARGS="--seed 20001 --frames 10000000 -
 
 On each additional host, join with `make smb3-join SMB3_HOST=tinytim`. Use `SMB3_ARGS` on both sides to override `--port` or `--key-file`. Only controller inputs, start descriptions, model weights and search traces cross the network. Each worker reconstructs its starts and verifies their digests.
 
-The [C++ search](../vendor/fceumm-env/src/smb3/tree.h) saves a snapshot when two proposals from the same position first choose different buttons. A fixed proposal can resume there. Each branch still records every action and observation. Policy decisions and rendered verification run in full.
+The [C++ search](../vendor/fceumm-env/src/smb3/tree.h) saves the state after each distinct controller decision. The next search can reuse the chosen subtree if the whole save and previous input match. Each new button selects a transition. A different button starts a new branch. Every policy call, search visit and training example is retained. Rendered verification always plays the inputs again.
 
-The Make targets default to `MKL_CBWR=COMPATIBLE`. On AVX-512 hosts, a worker tests packed linear layers against PyTorch before using them. Each checkpoint caches its own recent action and value predictions. Search visits and training samples stay separate.
+The Make targets default to `MKL_CBWR=COMPATIBLE`. On AVX-512 hosts, a worker tests the packed layers against PyTorch before running the ReLU encoder in a single native call. Each checkpoint caches its own recent action and value predictions.
 
 The live budget is split across courses. A job that finishes early returns unused frames. A lost lease is reissued with the same seed.
 

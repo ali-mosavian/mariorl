@@ -5,6 +5,7 @@
 
 #include "../search/tree.h"
 #include "proposals.h"
+#include "transitions.h"
 
 namespace smb3 {
 
@@ -12,6 +13,7 @@ constexpr int depth = 3, simulations = 16;
 
 struct Node : mcts::Branch<Node, width> {
     py::object position;
+    Cursor cursor;
     Proposals proposals;
     bool terminal = false;
 
@@ -71,8 +73,9 @@ class Tree {
     }
 
   public:
-    Tree(py::object root, bool guided) : nodes(1), guided(guided) {
+    Tree(py::object root, bool guided, Cursor cursor) : nodes(1), guided(guided) {
         nodes.front().position = std::move(root);
+        nodes.front().cursor = std::move(cursor);
         prior.fill((guided ? 0.5 : 1.) / width);
         if (guided) prior[0] += 0.5;
     }

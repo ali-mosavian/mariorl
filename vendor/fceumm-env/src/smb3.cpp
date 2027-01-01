@@ -26,18 +26,20 @@ static py::tuple scene(const MarioSingleEnv &env) {
 
 class Course {
     Simulator sim;
+    Continuation &continuation;
     py::function proposals, edge, visit, random, range;
 
   public:
-    Course(MarioSingleEnv &env, bool render, const py::object &rollouts)
-        : sim(env, render, rollouts.attr("actor")), proposals(rollouts.attr("proposals")),
-          edge(rollouts.attr("edge")), visit(rollouts.attr("visit")), random(rollouts.attr("rng").attr("random")),
+    Course(MarioSingleEnv &env, bool render, const py::object &rollouts, Continuation &continuation)
+        : sim(env, render, rollouts.attr("actor")), continuation(continuation),
+          proposals(rollouts.attr("proposals")), edge(rollouts.attr("edge")), visit(rollouts.attr("visit")),
+          random(rollouts.attr("rng").attr("random")),
           range(rollouts.attr("rng").attr("randrange")) {}
 
     bool guided() const { return sim.guided(); }
 
     Proposals propose(const py::object &position) const {
-        return {proposals(position).cast<py::list>(), guided()};
+        return decode_proposals(proposals(position).cast<py::list>(), guided());
     }
 
     int sample() const {
@@ -47,8 +49,9 @@ class Course {
 
     void expand(Node &parent, int slot, Node &child) {
         auto &start = parent.position;
-        auto root = start.attr("snapshot").cast<py::array_t<uint8_t, py::array::c_style>>();
-        auto segment = sim.advance(parent.proposals, slot, root, start.attr("previous").cast<uint8_t>());
+        auto root = start.attr("snapshot").cast<Snapshot>();
+        child.cursor = parent.cursor;
+        auto segment = sim.advance(parent.proposals.at(slot), root, start.attr("previous").cast<uint8_t>(), child.cursor);
         child.terminal = segment.end != Signal::play;
         child.position = edge(start, segment.data(), segment.controls(), segment.end);
     }
@@ -60,7 +63,7 @@ class Course {
         trial.stalled = result[2].cast<bool>();
     }
 
-    py::tuple choose(const Trial &trial, bool entire, const Counts &counts) const {
+    py::tuple choose(const Trial &trial, bool entire, const Counts &counts) {
         py::dict stats;
         if (counts.policy) stats["policy"] = counts.policy;
         if (counts.explore) stats["explore"] = counts.explore;
@@ -68,17 +71,29 @@ class Course {
         if (counts.repair) stats["repairs"] = 1;
         const auto &path = trial.path;
         int n = entire ? path.length : 1;
+        const auto &chosen = *path.nodes[n];
+        if (chosen.cursor) continuation.keep(chosen.cursor, chosen.position.attr("snapshot").cast<Snapshot>());
         py::tuple pads(n);
         for (int i = 0; i < n; ++i) pads[i] = path.nodes[i + 1]->position.attr("pads");
-        return py::make_tuple(path.nodes[n]->position, pads, !path.leaf().terminal || trial.win, stats);
+        return py::make_tuple(chosen.position, pads, !path.leaf().terminal || trial.win, stats);
     }
 };
 
-static py::tuple plan(MarioSingleEnv &env, bool render, const py::object &root, const py::object &rollouts,
-                      int budget, int stalled) {
-    Course course(env, render, rollouts);
-    return Tree(root, course.guided()).run(course, budget, stalled);
-}
+class Planner {
+    MarioSingleEnv &env;
+    Continuation continuation;
+
+  public:
+    explicit Planner(MarioSingleEnv &env) : env(env) {}
+
+    py::tuple plan(bool render, const py::object &root, const py::object &rollouts, int budget, int stalled) {
+        Cursor start;
+        if (!render)
+            start = continuation.resume(root.attr("snapshot").cast<Snapshot>(), root.attr("previous").cast<uint8_t>());
+        Course course(env, render, rollouts, continuation);
+        return Tree(root, course.guided(), std::move(start)).run(course, budget, stalled);
+    }
+};
 
 void bind(py::module_ &m) {
     auto module = m.def_submodule("smb3");
@@ -88,7 +103,9 @@ void bind(py::module_ &m) {
     module.attr("width") = width;
     module.attr("depth") = depth;
     module.attr("simulations") = simulations;
-    module.def("plan", &plan);
+    py::class_<Planner>(module, "Planner")
+        .def(py::init<MarioSingleEnv &>(), py::keep_alive<1, 2>())
+        .def("plan", &Planner::plan);
     module.attr("inputs") = int(sizeof(Observation));
     py::native_enum<Signal>(module, "Signal", "enum.IntEnum")
         .value("PLAY", Signal::play)

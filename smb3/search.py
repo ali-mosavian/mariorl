@@ -130,6 +130,6 @@ def plan(
 ) -> Choice:
     root = Node(game.save(), Scene.read(game), previous)
     rollouts = Rollouts(game, course, rng, trace, actor)
-    node, segments, safe, counts = native.plan(game.env, game.render, root, rollouts, simulations, stalled)
+    node, segments, safe, counts = game.planner.plan(game.render, root, rollouts, simulations, stalled)
     trace.counts.update(counts)
     return Choice(b"".join(segments), node.snapshot, node.scene, safe)

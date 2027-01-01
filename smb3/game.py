@@ -38,6 +38,7 @@ class Console:
     def __init__(self, *, render: bool = False, capture: bool = False) -> None:
         self.env = MarioSingleEnv(rom_path())
         self.env.capture_rgb = capture
+        self.planner = native.Planner(self.env)
         self.ram = memoryview(self.env.ram_buffer())
         self.render = render
         self.step = self.env.step_raw_render if render else self.env.step_raw

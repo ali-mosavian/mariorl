@@ -126,3 +126,56 @@ def test_sibling_proposals_replayed_identical_frames_before_their_first_differen
     assert actual.counts == expected.counts
     assert 0 < counter[0] < data.steps["frames"].sum()
     assert counter[1] == 0
+
+
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+@pytest.mark.parametrize(
+    ("change", "shared"), [("none", 48), ("action", 8), ("previous", 0), ("state", 0), ("render", 0)]
+)
+def test_replanning_repeated_two_segments_but_a_different_input_must_fork(change: str, shared: int) -> None:
+    from smb3.observation import observe
+
+    class Guide:
+        def __init__(self) -> None:
+            self.states: list[bytes] = []
+
+        def action(self, state: bytes) -> int:
+            self.states.append(state)
+            return smb3.JUMP if change == "action" and len(self.states) == 3 else smb3.RUN
+
+        def value(self, state: bytes) -> float:
+            return 0.6
+
+    game = smb3.Console(render=change == "render")
+    boot(game)
+    course, _ = enter(game)
+    first = plan(game, course, 0, random.Random(42), CourseTrace(), Guide(), 1)
+    game.restore(first.snapshot)
+    previous = smb3.JUMP if change == "previous" else first.pads[-1]
+    if change == "state":
+        before = observe(game, previous)
+        game.ram[0x7F0] ^= 1
+        first.snapshot[:] = game.save()
+        assert observe(game, previous) == before
+
+    rendered = smb3.Console(render=True)
+    rendered.restore(game.save())
+    full, actual = CourseTrace(), CourseTrace()
+    expected, actor = Guide(), Guide()
+    reference = plan(rendered, course, previous, random.Random(43), full, expected, 1)
+    counter = np.zeros(4, np.uint64)
+    native.measure(counter)
+    try:
+        choice = plan(game, course, previous, random.Random(43), actual, actor, 1)
+    finally:
+        native.measure(np.zeros(4, np.uint64))
+
+    assert actor.states == expected.states
+    assert choice.pads == reference.pads
+    np.testing.assert_array_equal(choice.snapshot, reference.snapshot)
+    np.testing.assert_array_equal(game.save(), rendered.save())
+    archive = actual.archive(b"")
+    assert archive.pack() == full.archive(b"").pack()
+    assert actual.counts == full.counts
+    assert counter[0] == archive.steps["frames"].sum() - shared
+    assert counter[1] == (counter[0] if game.render else 0)
