@@ -88,7 +88,7 @@ make bike-benchmark BIKE_MODEL=build/excitebike/recovery BIKE_BENCH=build/bench-
 
 Choose a new `BIKE_BENCH` for each trial. The timer includes collector startup, saving and worker shutdown. Compilation, the independent audit and plotting happen outside the timer. `throughput.json` reports live frames per wall second and a SHA-256 over all race and branch archives in race order. `selfplay.png` plots rewards and firsts when races finish. The round directory holds the raw data and `by-track.csv`.
 
-The [CPU JIT](../README.md#run) is enabled by default on supported hosts. Set `CPU_JIT=0` to disable it. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
+The [CPU JIT](../README.md#native-search) is enabled by default on supported hosts. Set `CPU_JIT=0` to disable it. The search uses private in-memory snapshots between frames. Rendered checks skip only the final RGB copy to the display buffer.
 
 On Apple Silicon, use native arm64 Python and the Xcode command line tools with `xcrun llvm-profdata`. Set `WORKERS` to the Mac’s CPU count or omit it. Keep the same host and math backend when comparing trace hashes. Small differences in value predictions can break search ties across machines.
 
