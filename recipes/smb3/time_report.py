@@ -41,6 +41,21 @@ def decision(base: Path, frames: int, accepted: bool) -> dict:
     )
 
 
+def segments(batches: list[dict]) -> list[dict]:
+    # Only worker re-registration starts a new session. Keep learner updates and retries in the same interval.
+    result = []
+    for number, batch in enumerate(batches, 1):
+        if not result or batch["startup"]:
+            result.append(dict(first=number, started=batch["started"], frames=0))
+        part = result[-1]
+        seconds = batch["ended"] - part["started"]
+        if seconds <= 0:
+            raise ValueError("Nonpositive worker session duration")
+        part["frames"] += batch["frames"]
+        part.update(last=number, ended=batch["ended"], seconds=seconds, fps=part["frames"] / seconds)
+    return result
+
+
 def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
     config = read(run / "run.json")
     schedule = config["schedule"]
@@ -129,6 +144,9 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
             dict(
                 millions=total / 1e6,
                 seconds=elapsed,
+                startup=raw["startup"],
+                started=(folder / "plan.json").stat().st_mtime,
+                ended=endpoint.stat().st_mtime,
                 collection_seconds=collection,
                 throughput=total / elapsed,
                 search_fps=raw["fps"],
@@ -170,6 +188,9 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
     csv_rows(out / "courses.csv", courses)
     csv_rows(out / "batches.csv", batches)
     csv_rows(out / "policies.csv", policies)
+    sessions = segments(batches)
+    csv_rows(out / "sessions.csv", sessions)
+    active = sum(session["seconds"] for session in sessions)
     latest = batches[-1]
     totals = {
         key: sum(b[key] for b in batches)
@@ -200,6 +221,8 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
         host_frames=dict(hosts),
         collection_seconds=latest["collection_seconds"],
         elapsed=latest["seconds"],
+        active_seconds=active,
+        active_fps=total / active,
         fps=latest["throughput"],
         checkpoint=latest["sha256"],
         faster=sum(row["ticks_saved"] > 0 for row in courses),

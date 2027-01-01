@@ -241,3 +241,20 @@ def test_resume_copies_only_sealed_sweeps_and_checks_the_retained_checkpoint(tmp
     model.write_bytes(b"changed")
     with pytest.raises(ValueError, match="Checkpoint changed"):
         copy_completed(source, tmp_path / "corrupt", 1)
+
+
+def test_a_long_pause_between_worker_sessions_hid_the_throughput_of_each_leg() -> None:
+    from time_report import segments
+
+    batches = [
+        dict(frames=90, started=10, ended=40, startup=12),
+        dict(frames=70, started=42, ended=50, startup=0),
+        dict(frames=120, started=1050, ended=1060, startup=12),
+        dict(frames=80, started=1061, ended=1070, startup=0),
+    ]
+    sections = segments(batches)
+    assert [(s["first"], s["last"], s["frames"], s["seconds"], s["fps"]) for s in sections] == [
+        (1, 2, 160, 40, 4),
+        (3, 4, 200, 20, 10),
+    ]
+    assert sum(s["seconds"] for s in sections) == 60
