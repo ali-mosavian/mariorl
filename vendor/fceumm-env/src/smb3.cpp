@@ -88,13 +88,13 @@ class Planner {
   public:
     explicit Planner(MarioSingleEnv &env) : env(env) {}
 
-    py::tuple plan(bool render, const py::object &root, const py::object &rollouts, int budget, int stalled) {
+    py::tuple plan(bool render, const py::object &root, const py::object &rollouts, int budget, bool repair_stall) {
         Cursor start;
         if (!render)
             start = continuation.resume(root.attr("snapshot").cast<Snapshot>(), root.attr("previous").cast<uint8_t>());
         Course course(env, render, rollouts, continuation);
         const bool rank_wins = py::getattr(rollouts, "rank_wins", py::bool_(false)).cast<bool>();
-        return Tree(root, course.guided(), std::move(start)).run(course, budget, stalled, rank_wins);
+        return Tree(root, course.guided(), std::move(start)).run(course, budget, repair_stall, rank_wins);
     }
 };
 

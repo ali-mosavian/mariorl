@@ -18,6 +18,7 @@ from .overworld import finish
 from .rewards import TimeBonus
 from .scenarios import perturb
 from .search import SIMULATIONS
+from .search import STALL_LIMIT
 from .search import Guide
 from .search import plan
 from .search import stationary
@@ -130,7 +131,7 @@ def search(
             game.restore(anchor.snapshot)
             game.replay(choice.pads[:take])
             anchor = Mark(len(pads), game.save(), Scene.read(game))
-        if game.signal() or len(pads) >= budget or stalled >= 18:
+        if game.signal() or len(pads) >= budget or stalled >= STALL_LIMIT:
             break
         anchors.append(anchor)
     if bonus is not None:

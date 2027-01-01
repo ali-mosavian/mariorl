@@ -26,6 +26,7 @@ from .traces import Trace
 
 DEPTH = native.depth
 SIMULATIONS = native.simulations
+STALL_LIMIT = 18
 
 
 class Guide(Protocol):
@@ -158,6 +159,9 @@ def plan(
         bonus.observe(game.ram)
         root.time_left = bonus.stopped
     rollouts = Rollouts(game, course, rng, trace, actor, focus, bonus)
-    node, segments, safe, counts = game.planner.plan(game.render, root, rollouts, simulations, stalled)
+    # A short wait can be intentional. Repair a safe preview only if the
+    # observed wait plus that preview would reach the episode's stall limit.
+    repair_stall = stalled + DEPTH >= STALL_LIMIT
+    node, segments, safe, counts = game.planner.plan(game.render, root, rollouts, simulations, repair_stall)
     trace.counts.update(counts)
     return Choice(b"".join(segments), node.snapshot, node.scene, safe)

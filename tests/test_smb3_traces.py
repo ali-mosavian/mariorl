@@ -111,3 +111,32 @@ def test_replanning_discarded_the_only_safe_continuation_when_the_policy_ran_int
     game.replay(choice.pads)
     assert len(choice.pads) == horizon and not game.signal()
     assert game.save().tobytes() == choice.snapshot.tobytes()
+
+
+@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+def test_short_safe_wait_was_overridden_before_a_winning_policy_could_move() -> None:
+    from smb3.moves import CHUNK
+    from smb3.search import DEPTH
+
+    class Wait:
+        def action(self, state: bytes) -> int:
+            return 0
+
+        def value(self, state: bytes) -> float:
+            return 0.0
+
+    game = Console()
+    boot(game)
+    course, _ = enter(game)
+    step = CHUNK * FRAME_SKIP
+    assert game.hold(0, DEPTH * step) == DEPTH * step
+    choice = plan(game, course, 0, random.Random(42), Trace(), Wait(), stalled=DEPTH)
+    assert choice.safe and choice.pads == bytes(step)
+
+    from smb3.search import STALL_LIMIT
+
+    game.restore(choice.snapshot)
+    trace = Trace()
+    repair = plan(game, course, 0, random.Random(42), trace, Wait(), stalled=STALL_LIMIT - DEPTH)
+    assert repair.safe and any(repair.pads)
+    assert trace.counts["repairs"] == 1
