@@ -60,6 +60,10 @@ def play(model: Path, start: Start, limit: int, interpreter: bool) -> dict:
     return dict(row, action_digest=hashlib.sha256(controls).hexdigest(), decisions=len(controls))
 
 
+def decisions_for(rows: list[dict]) -> list[dict]:
+    return [dict(course=r["course"], decisions=r.pop("decisions"), sha256=r.pop("action_digest")) for r in rows]
+
+
 def main() -> None:
     folder = Path(sys.argv[1])
     out = Path(sys.argv[2])
@@ -85,9 +89,7 @@ def main() -> None:
                 rows = run.map(play, batch)
                 if i:
                     rows.reverse()
-                decisions = [
-                    dict(course=r["course"], decisions=r.pop("decisions"), sha256=r.pop("action_digest")) for r in rows
-                ]
+                decisions = decisions_for(rows)
                 if expected is None:
                     expected = decisions
                     write_json(out / "decisions.json", decisions)
