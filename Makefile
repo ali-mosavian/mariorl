@@ -56,6 +56,7 @@ verify: native
 .PHONY: smb3-teacher smb3-train smb3-selfplay smb3-join smb3-play smb3-evaluate smb3-verify smb3-audit smb3-rehearse
 
 smb3-train smb3-selfplay smb3-rehearse: export NUMPY_MADVISE_HUGEPAGE ?= 0
+smb3-%: export MKL_CBWR ?= COMPATIBLE
 
 smb3-teacher: native
 	$(PYTHON) -m smb3.teacher --workers $(WORKERS) --out "$(SMB3_TEACHER)" \

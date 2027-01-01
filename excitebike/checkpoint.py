@@ -10,14 +10,15 @@ from tempfile import TemporaryDirectory
 
 import torch
 
+from mario_rl.vector import available
+from mario_rl.vector import compatible_mkl
+from mario_rl.vector import pack
+
 from .learn import Prediction
 from .policy import Policy
 from .policy import from_weights
 from .policy import load
-from .vector import available
-from .vector import compatible_mkl
 from .vector import layers
-from .vector import pack
 
 POLICY = "policy.pt"
 VALUE = "prediction.pt"

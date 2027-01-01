@@ -14,6 +14,53 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def test_repeated_search_queries_recomputed_each_head_and_could_leak_between_policies() -> None:
+    import torch
+
+    from smb3.game import BUTTONS
+    from smb3.game import RUN
+    from smb3.game import Console
+    from smb3.observation import observe
+    from smb3.policy import Actor
+
+    game = Console()
+    game.load(starts(Path(os.environ["SMB3_TEACHER"]))[0].state)
+    queries = [observe(game, 0), observe(game, RUN)]
+    for _ in range(2):
+        policy = Actor(Path(os.environ["SMB3_POLICY"]))
+        with torch.inference_mode():
+            expected = []
+            for x in queries:
+                logits, value, _ = policy.net(torch.tensor(list(x), dtype=torch.uint8))
+                expected.append((BUTTONS[int(logits.argmax())], value.item()))
+        seen = []
+        for layer in (policy.net.policy, policy.net.estimate):
+            layer.register_forward_hook(lambda module, args, out, seen=seen: seen.append(module))
+        for x, target in zip(queries * 2, expected * 2, strict=True):
+            assert (policy.action(x), policy.value(x)) == target
+        assert seen.count(policy.net.policy) == seen.count(policy.net.estimate) == len(queries)
+
+
+def test_packed_inference_must_not_silently_substitute_relu_for_a_different_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import torch
+
+    from smb3.game import Console
+    from smb3.observation import observe
+    from smb3.policy import Actor
+    from smb3.policy import Network
+
+    path = Path(os.environ["SMB3_POLICY"])
+    net = Network.load(path)
+    net.body[1] = torch.nn.Sigmoid()
+    monkeypatch.setattr(Network, "load", lambda _: net)
+    policy = Actor(path)
+    state = observe(Console(), 0)
+    with torch.inference_mode():
+        assert torch.equal(policy.features(state), net.encode(torch.tensor(list(state), dtype=torch.uint8)))
+
+
 def test_one_missing_jump_in_thousands_of_decisions_cost_the_campaign(monkeypatch: pytest.MonkeyPatch) -> None:
     from smb3 import evaluate
     from smb3.game import Console

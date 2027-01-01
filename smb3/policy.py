@@ -8,11 +8,18 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from mario_rl.outcomes import Result
+from mario_rl.vector import Dense
+from mario_rl.vector import compatible_layers
 
 from .game import BUTTONS
 from .observation import INPUTS
+
+
+def normalize(inputs: torch.Tensor) -> torch.Tensor:
+    return inputs.float() / 128 - 1
 
 
 class Network(nn.Module):
@@ -31,7 +38,7 @@ class Network(nn.Module):
         self.outcome = nn.Linear(256, len(BUTTONS) * len(Result))
 
     def encode(self, inputs: torch.Tensor) -> torch.Tensor:
-        return self.body(inputs.float() / 128 - 1)
+        return self.body(normalize(inputs))
 
     def forward(self, inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         features = self.encode(inputs)
@@ -48,22 +55,41 @@ class Network(nn.Module):
         return net.eval()
 
 
+def packed_body(body: nn.Sequential) -> tuple[Dense, ...] | None:
+    if not len(body) or len(body) % 2:
+        return None
+    linear = tuple(body[::2])
+    if not all(isinstance(layer, nn.Linear) for layer in linear) or not all(
+        isinstance(layer, nn.ReLU) for layer in body[1::2]
+    ):
+        return None
+    return compatible_layers(linear, F.relu)
+
+
 class Actor:
     def __init__(self, path: Path) -> None:
         self.net = Network.load(path)
-        self.input = np.empty(INPUTS, np.uint8)
-        self.tensor = torch.from_numpy(self.input)
+        self.scale = normalize(torch.arange(256)).numpy()
+        self.dense = packed_body(self.net.body)
+        # A rollout often revisits an observation. Cache only the frozen
+        # network's answers, never a transition or a search statistic.
+        self.action = lru_cache(maxsize=256)(self._action)
+        self.value = lru_cache(maxsize=256)(self._value)
 
     def features(self, state: bytes) -> torch.Tensor:
-        self.input[:] = np.frombuffer(state, np.uint8)
-        return self.net.encode(self.tensor)
+        x = self.scale[np.frombuffer(state, np.uint8)]
+        if self.dense is None:
+            return self.net.body(torch.from_numpy(x))
+        for layer in self.dense:
+            x = layer(x)
+        return self.dense[-1].tensor[0]
 
     @torch.inference_mode()
-    def action(self, state: bytes) -> int:
+    def _action(self, state: bytes) -> int:
         return BUTTONS[int(self.net.policy(self.features(state)).argmax())]
 
     @torch.inference_mode()
-    def value(self, state: bytes) -> float:
+    def _value(self, state: bytes) -> float:
         return float(self.net.estimate(self.features(state)).tanh().item())
 
 
