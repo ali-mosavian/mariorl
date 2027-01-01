@@ -209,3 +209,23 @@ def test_clock_was_already_cashed_in_by_the_time_exit_was_signalled() -> None:
     assert game.signal() == Signal.EXIT and timer(game.ram) == 0
     assert finish(game, stage.course)[0]
     assert bonus.stopped == 230
+
+
+@pytest.mark.parametrize(("render", "stride"), [(False, 24), (True, 4), (True, 1)])
+def test_running_timer_in_a_locked_room_paid_up_to_46_unearned_ticks(render: bool, stride: int) -> None:
+    from smb3.atlas import starts
+    from smb3.rewards import TimeBonus
+    from smb3.rewards import timer
+
+    level = next(s for s in starts((8,)) if s.course.name == "8-encounter-4")
+    game = Console(render=render)
+    game.load(level.state)
+    game.hold(0, 14)
+    bonus = TimeBonus(timer(game.ram), 0.001)
+    pads = replay_buttons("running-clock")
+    for offset in range(0, len(pads), stride):
+        game.replay(pads[offset : offset + stride])
+        bonus.observe(game.ram)
+    assert game.signal() == Signal.EXIT
+    assert finish(game, level.course)[0]
+    assert bonus.stopped == 164

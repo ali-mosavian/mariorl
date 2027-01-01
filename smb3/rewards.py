@@ -16,8 +16,9 @@ def timer(ram: memoryview) -> int:
 
 
 def finish_time(ram: memoryview, previous: int | None) -> int | None:
-    # The game can pay out the clock hundreds of frames before the exit signal.
-    if not (ram[0x5F3] or ram[0x14]):
+    # Bit 7 alone can stay set throughout combat while the timer still runs.
+    # The low bits mark a clear before the score countdown consumes the clock.
+    if not (ram[0x5F3] & 0x7F or ram[0x14]):
         return None
     return timer(ram) if previous is None else previous
 
