@@ -5,6 +5,7 @@ import os
 import time
 from pathlib import Path
 
+import mario_single_env as native
 import numpy as np
 import pytest
 
@@ -29,8 +30,6 @@ def test_remainders_are_spent_once_and_each_course_has_one_owner() -> None:
 
 @pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
 def test_interrupted_rollout_keeps_completed_alternatives_without_unverified_actions(tmp_path: Path) -> None:
-    import mario_single_env as native
-
     from smb3.survey import Settings
     from smb3.survey import sample
 
@@ -130,7 +129,17 @@ def test_timed_merge_excludes_prestart_frames_and_rejects_repeated_worker_slots(
         window_totals([first, first])
 
 
-@pytest.mark.skipif(not os.environ.get("SMB3_ROM"), reason="SMB3_ROM not set")
+@pytest.mark.skipif(native.cpu_jit or not os.environ.get("SMB3_ROM"), reason="Requires an interpreter build and ROM")
+def test_timed_collection_refuses_to_measure_an_interpreter_as_jit(tmp_path: Path) -> None:
+    from smb3.survey import Settings
+    from smb3.timed import worker
+
+    with pytest.raises(RuntimeError, match="JIT-enabled"):
+        worker([starts((1,))[0]], 0, 1, Settings(42, SIMULATIONS, 1, 1), tmp_path, time.time(), 1)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(not native.cpu_jit or not os.environ.get("SMB3_ROM"), reason="Requires a JIT build and ROM")
 def test_one_bad_replay_stopped_a_worker_and_lost_the_whole_hosts_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
