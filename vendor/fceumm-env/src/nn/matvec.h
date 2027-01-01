@@ -18,6 +18,8 @@ class Matvec {
 
   public:
     static constexpr int width() { return block; }
+    py::ssize_t inputs() const { return cols; }
+    py::ssize_t outputs() const { return rows; }
 
     Matvec(const Floats &weight, const Floats &offset) : packed(weight), bias(offset) {
         if (weight.ndim() != 3 || weight.shape(2) != block || !weight.shape(0) || !weight.shape(1) ||

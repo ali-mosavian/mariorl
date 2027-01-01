@@ -1,4 +1,5 @@
 #include "mario_single_env.h"
+#include "nn/encoder.h"
 #include "nn/matvec.h"
 
 namespace bike {
@@ -57,5 +58,6 @@ PYBIND11_MODULE(mario_single_env, m) {
     smb3::bind(m);
 #if defined(__AVX512F__)
     inference::bind(m);
+    inference::bind_encoder(m);
 #endif
 }

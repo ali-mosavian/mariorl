@@ -48,6 +48,17 @@ class Dense:
         return self.output
 
 
+class ReluEncoder:
+    def __init__(self, layers: tuple[Dense, ...], scale: np.ndarray) -> None:
+        self.encoder = native.ReluEncoder(tuple(layer.dot for layer in layers), scale)
+        # The next observation overwrites this view. Only cache head results.
+        self.output = torch.from_numpy(self.encoder.output)
+
+    def __call__(self, state: bytes) -> torch.Tensor:
+        self.encoder.run(state)
+        return self.output
+
+
 def compatible_layers(
     linear: tuple[nn.Linear, ...], activate: Activation, packed: tuple[torch.Tensor, ...] = ()
 ) -> tuple[Dense, ...] | None:

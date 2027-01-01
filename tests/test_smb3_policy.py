@@ -41,6 +41,33 @@ def test_repeated_search_queries_recomputed_each_head_and_could_leak_between_pol
         assert seen.count(policy.net.policy) == seen.count(policy.net.estimate) == len(queries)
 
 
+def test_packed_search_reentered_python_for_each_hidden_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    from mario_rl.vector import Dense
+    from smb3.game import Console
+    from smb3.observation import observe
+    from smb3.policy import Actor
+
+    actor = Actor(Path(os.environ["SMB3_POLICY"]))
+    if actor.dense is None:
+        pytest.skip("Requires a compatible packed CPU kernel")
+
+    def layer_call(*args: object) -> None:
+        pytest.fail("A single observation crossed into Python between packed layers")
+
+    monkeypatch.setattr(Dense, "__call__", layer_call)
+    game = Console()
+    with torch.inference_mode():
+        for level in starts(Path(os.environ["SMB3_TEACHER"])):
+            game.load(level.state)
+            state = observe(game, 0)
+            expected = actor.net.encode(torch.tensor(list(state), dtype=torch.uint8))
+            assert torch.equal(actor.features(state), expected)
+        with pytest.raises(ValueError):
+            actor.features(state[:-1])
+
+
 def test_packed_inference_must_not_silently_substitute_relu_for_a_different_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

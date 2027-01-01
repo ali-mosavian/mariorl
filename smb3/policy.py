@@ -11,7 +11,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from mario_rl.outcomes import Result
-from mario_rl.vector import Dense
+from mario_rl.vector import ReluEncoder
 from mario_rl.vector import compatible_layers
 
 from .game import BUTTONS
@@ -55,7 +55,7 @@ class Network(nn.Module):
         return net.eval()
 
 
-def packed_body(body: nn.Sequential) -> tuple[Dense, ...] | None:
+def packed_body(body: nn.Sequential, scale: np.ndarray) -> ReluEncoder | None:
     if not len(body) or len(body) % 2:
         return None
     linear = tuple(body[::2])
@@ -63,26 +63,24 @@ def packed_body(body: nn.Sequential) -> tuple[Dense, ...] | None:
         isinstance(layer, nn.ReLU) for layer in body[1::2]
     ):
         return None
-    return compatible_layers(linear, F.relu)
+    layers = compatible_layers(linear, F.relu)
+    return None if layers is None else ReluEncoder(layers, scale)
 
 
 class Actor:
     def __init__(self, path: Path) -> None:
         self.net = Network.load(path)
         self.scale = normalize(torch.arange(256)).numpy()
-        self.dense = packed_body(self.net.body)
+        self.dense = packed_body(self.net.body, self.scale)
         # A rollout often revisits an observation. Cache only the frozen
         # network's answers, never a transition or a search statistic.
         self.action = lru_cache(maxsize=256)(self._action)
         self.value = lru_cache(maxsize=256)(self._value)
 
     def features(self, state: bytes) -> torch.Tensor:
-        x = self.scale[np.frombuffer(state, np.uint8)]
-        if self.dense is None:
-            return self.net.body(torch.from_numpy(x))
-        for layer in self.dense:
-            x = layer(x)
-        return self.dense[-1].tensor[0]
+        if self.dense is not None:
+            return self.dense(state)
+        return self.net.body(torch.from_numpy(self.scale[np.frombuffer(state, np.uint8)]))
 
     @torch.inference_mode()
     def _action(self, state: bytes) -> int:
