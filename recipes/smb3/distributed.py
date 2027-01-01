@@ -17,6 +17,8 @@ from batches import assignment
 from episodes import compact
 from recipe_io import PLANS
 from recipe_io import read
+from sweeps import check_trial
+from sweeps import play_trial
 
 from mario_rl.runtime import Run
 from mario_rl.runtime import write_json
@@ -56,9 +58,13 @@ def collect(run: Run, client: Client, role: str, levels: list[Start], plan: dict
     before, rendered = map(int, run.meter[:2])
     settings = Settings(**plan["settings"])
     with run.stage(f"Self-play {round_id}"), ThreadPoolExecutor(4) as uploads:
-        futures = {
-            run.submit(sample, levels[i], i, count, settings, folder, b"", checkpoint): i for i, count in plan["tasks"]
-        }
+        futures = {}
+        for key, task in plan["tasks"]:
+            if isinstance(task, dict):
+                job = run.submit(play_trial, levels[key % len(levels)], key, task, settings, folder, checkpoint)
+            else:
+                job = run.submit(sample, levels[key], key, task, settings, folder, b"", checkpoint)
+            futures[job] = key
         replies = []
         for future in as_completed(futures):
             replies.append(uploads.submit(send, client, folder, role, round_id, futures[future], future.result()))
@@ -121,13 +127,16 @@ class Hub(PrivateServer):
         self.last = last
         self.arrived = Event()
         self.collected = Event()
+        self.finished = Event()
         self.setup = {}
         self.round_id = -1
         self.done = {}
         self.reports = {}
         self.model = b""
 
-    def begin(self, round_id: int, folder: Path, path: Path) -> None:
+    def begin(
+        self, round_id: int, folder: Path, path: Path, allocation: tuple[Settings, None, dict] | None = None
+    ) -> None:
         if not self.arrived.wait(timeout=900):
             raise TimeoutError("Missing worker registration")
         with self.dispatch_lock:
@@ -138,7 +147,7 @@ class Hub(PrivateServer):
             self.model = path.read_bytes()
             self.actor = hashlib.sha256(self.model).hexdigest()
             self.startup = sum(self.setup.values()) if round_id in (0, 1) else 0
-            self.settings, self.frames, self.assigned = assignment(
+            self.settings, self.frames, self.assigned = allocation or assignment(
                 self.schedule, round_id, len(self.names), self.startup
             )
             self.folder = folder
@@ -158,13 +167,19 @@ class Hub(PrivateServer):
             print(f"Self-play batch {round_id} with actor {self.actor[:12]}", flush=True)
 
     def store(self, role: str, index: int, result: dict, data: bytes) -> bool:
-        if dict(self.assigned[role]).get(index) != result["used"] or self.names[index] != result["course"]:
-            raise ValueError("Wrong task or budget")
+        task = dict(self.assigned[role]).get(index)
+        name = self.names[index % len(self.names)]
+        if task is None or name != result["course"]:
+            raise ValueError("Wrong task or course")
+        if isinstance(task, dict):
+            check_trial(task, result)
+        elif task != result["used"]:
+            raise ValueError("Wrong frame budget")
         if index in self.reports:
             return self.reports[index] == result
         if sum(r["used"] for r in result["rows"]) > result["used"]:
             raise ValueError("Episode budget exceeded")
-        records = decode(result["rows"], data, index, self.settings, self.names[index])
+        records = decode(result["rows"], data, index, self.settings, name)
         for key, payload in records:
             (self.folder / "traces" / f"{key}.z").write_bytes(payload)
         self.reports[index] = result
@@ -177,6 +192,8 @@ class Hub(PrivateServer):
         if role not in self.schedule["roles"]:
             raise ValueError("Invalid worker role")
         if path == "/plan":
+            if self.finished.is_set():
+                return dict(done=True)
             if fields["signature"] != self.signature:
                 raise ValueError("Start catalogs disagree")
             self.setup[role] = fields["setup"]
@@ -186,7 +203,7 @@ class Hub(PrivateServer):
                 return dict(wait=True)
             return dict(
                 round_id=self.round_id,
-                last=self.round_id == self.last,
+                last=self.round_id == self.last and self.frames is not None,
                 tasks=self.assigned[role],
                 assets={"policy.pt": self.actor},
                 settings=asdict(self.settings),
@@ -214,7 +231,7 @@ class Hub(PrivateServer):
         with self.dispatch_lock:
             elapsed = time.monotonic() - self.started
             total = self.startup + sum(r["frames"] for r in self.done.values())
-            if total != self.frames:
+            if self.frames is not None and total != self.frames:
                 raise ValueError("Emulator frame count mismatch")
             rows = [r for _, job in sorted(self.reports.items()) for r in job["rows"]]
             played = [r for r in rows if not r["interrupted"]]

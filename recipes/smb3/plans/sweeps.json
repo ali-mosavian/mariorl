@@ -1,0 +1,8 @@
+{
+  "seed": 16100000,
+  "value_seed": 18400001,
+  "sweep": {
+    "extra_fraction": 0.25,
+    "history": 5
+  }
+}

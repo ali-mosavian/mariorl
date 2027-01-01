@@ -12,9 +12,14 @@ import torch
 from batches import update
 from distributed import Hub
 from jobs import run
+from progress import budget
+from progress import check_frames
+from progress import review_due
 from recipe_io import PLANS
 from recipe_io import digest
 from recipe_io import read
+from sweeps import Sweeps
+from time_routes import baseline_rows
 
 from mario_rl.outcomes import Result
 from mario_rl.runtime import write_json
@@ -62,15 +67,22 @@ def train(hub: Hub, actor: Path, workers: int) -> None:
     schedule = hub.schedule
     history = []
     start = None
-    for turn in range(1, hub.last + 1):
+    sweep = Sweeps(hub.names, schedule, baseline_rows(Path("../zero"))) if "sweep" in schedule else None
+    goal = budget(schedule) if sweep else hub.last * schedule["frames"]
+    total = 0
+    while total < goal:
+        turn = len(history) + 1
         folder = Path(f"v{turn:02}")
+        allocation = sweep.assign(turn) if sweep else None
         if (folder / "results.json").exists():
             stats = read(folder / "results.json")
             if read(folder / "plan.json")["sha256"] != digest(actor):
                 raise ValueError("Stored batch has a different actor")
         else:
-            hub.begin(turn, folder, actor)
+            hub.begin(turn, folder, actor, allocation)
             stats = hub.complete()
+        if sweep:
+            sweep.check(read(folder / "episodes.json"), turn)
         metrics = measured(folder, schedule["time_bonus"])
         write_json(folder / "rewards.json", metrics)
         print(
@@ -79,8 +91,14 @@ def train(hub: Hub, actor: Path, workers: int) -> None:
         )
         if start is None:
             start = (folder / "plan.json").stat().st_mtime
-        if stats["frames"] != schedule["frames"] or stats["turn"] != turn:
-            raise ValueError("Mismatched batch budget")
+        if stats["turn"] != turn:
+            raise ValueError("Mismatched turn")
+        check_frames(schedule, stats["frames"])
+        previous = total
+        total += stats["frames"]
+        review = review_due(schedule, previous, total)
+        if sweep and total >= goal:
+            hub.finished.set()
         seed = schedule["value_seed"] + turn - 1
         updated = folder / "update.json"
         if not updated.exists():
@@ -96,7 +114,7 @@ def train(hub: Hub, actor: Path, workers: int) -> None:
             raise ValueError("Stored checkpoint does not match the collected batch")
         actor = candidate
         endpoint = updated
-        if turn % schedule["period"] == 0:
+        if review:
             torch.cuda.empty_cache()
             target = Path(f"policy-{turn:02}")
             endpoint = target / "selection.json"
@@ -106,13 +124,15 @@ def train(hub: Hub, actor: Path, workers: int) -> None:
             if decision["prior"] != digest(actor) or digest(target / "policy.pt") != decision["sha256"]:
                 raise ValueError("The previous policy decision does not belong to this checkpoint")
             actor = target / "policy.pt"
+            if sweep:
+                sweep.set_policy(baseline_rows(Path(decision["evaluation"])))
         elapsed = endpoint.stat().st_mtime - start
         if elapsed <= 0:
             raise ValueError("Invalid training timestamps")
-        total = turn * schedule["frames"]
         item = dict(
             turn=turn,
             frames=total,
+            review=review,
             elapsed=elapsed,
             collection_fps=stats["fps"],
             fps=total / elapsed,
@@ -132,6 +152,7 @@ def main() -> None:
     parser.add_argument("--actor", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=32)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--fixed-frames", action="store_true", help="Reproduce the original per-worker frame quotas")
     args = parser.parse_args()
     actor = args.actor.resolve()
     endpoint = connection(args.bind, args.port, args.key_file)
@@ -140,6 +161,8 @@ def main() -> None:
     torch.set_num_threads(1)
     torch.set_float32_matmul_precision("high")
     schedule = read(PLANS / "time.json")
+    if not args.fixed_frames:
+        schedule.update(read(PLANS / "sweeps.json"))
     schedule["rates"] = [schedule["rates"]] * schedule["rounds"]
     manifest = Path("run.json")
     config = dict(actor=digest(actor), schedule=schedule, workers=args.workers)

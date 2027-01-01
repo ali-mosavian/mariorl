@@ -68,11 +68,15 @@ Join with the same three roles as before, using fresh worker output paths. After
 python "$R/time_report.py" --run clock/training --zero clock/zero --out clock/report --watch
 ```
 
-Each of the 50 batches spends 10M physical emulator frames. One standard attempt comes first in each course job. Later attempts vary the start delay and inject occasional incorrect inputs. The learner updates value and action outcomes on every completed rollout, including those from a final partial episode.
+The default schedule completes one trial per course in every sweep. It gives the slowest quarter one extra trial each. Rank by the mean of the current greedy clear length and the median of up to five recent successful training clear lengths. Only gameplay frames count. Use the greedy time alone until a training clear exists. Physical search cost affects worker placement only.
+
+The shared base trial cycles through one standard and two varied starts, with occasional wrong inputs. The extra trial uses the opposite start type. Each trial runs until clear, death, stall or the 12,000 gameplay-frame horizon, including rendered verification. The value and action outcome heads update after each sweep. Policy checks and the 500M stop occur after finishing the sweep that crosses each threshold. The report separates base attempts, extra attempts and their wins.
+
+To reproduce the earlier time-bonus run, add `--fixed-frames` to `time_run.py`. It spent exactly 10M physical frames per batch. A worker could exhaust its quota before finishing even one long course. The learner kept evaluated branches of those interrupted attempts but excluded them from the clear rate.
 
 A verified clear earns 1 plus 0.001 per timer unit left. Failure by death earns −1. Other endings earn zero. The clock stops at the start of the clear sequence. Rendered verification must agree with the simulated result. The bounded value head receives scaled positive scores.
 
-Every 100M frames, train the policy on better complete runs. Preserve the campaign, timing and recovery examples. Reject a policy if any standard start loses a clear, loses a clock tick or takes more controlled frames. The first two fits use zero-delay wins. From the third, delayed wins can qualify if the policy can reproduce the wait in full four-frame decisions. The fourth and fifth fits allow fewer frames to break timer ties. The selection rule changed during the reference run. `plans/distill.json` records this sequence.
+Every 100M frames, train the policy on better complete runs. Preserve the campaign, timing and recovery examples. Reject a policy if any standard start loses a clear, loses a clock tick or takes more controlled frames. Allow delayed wins only if the policy can reproduce the wait in full four-frame decisions. Fewer gameplay frames can break timer ties. The original fixed-frame run enabled waits at the third policy fit and tie-breaking at the fourth, as recorded in `plans/distill.json`.
 
 The report measures elapsed time from the first dispatched task through the last completed update, including learner restarts. The search rate only measures collection. Preserve file modification times when copying a run for timing analysis.
 

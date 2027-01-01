@@ -35,17 +35,18 @@ def improves(before: dict[str, dict], after: list[dict], *, break_ties: bool = T
 
 def improve(actor: Path, turn: int, out: Path, workers: int) -> None:
     schedule = read(Path("run.json"))["schedule"]
-    period = schedule["period"]
     base = Path("../zero")
-    if turn > period:
-        base = Path(read(Path(f"policy-{turn - period:02}") / "selection.json")["evaluation"])
+    previous = [p for p in Path(".").glob("policy-*/selection.json") if int(p.parent.name.split("-")[-1]) < turn]
+    if previous:
+        latest = max(previous, key=lambda p: int(p.parent.name.split("-")[-1]))
+        base = Path(read(latest)["evaluation"])
     out.mkdir()
     before = baseline_rows(base)
     folders = [Path(f"v{i:02}") for i in range(1, turn + 1)]
     data = out / "data"
     settings = read(PLANS / "distill.json")
-    waits = turn // period > settings["direct_only"]
-    break_ties = turn // period > settings["strict_ticks"]
+    waits = "sweep" in schedule or len(previous) >= settings["direct_only"]
+    break_ties = "sweep" in schedule or len(previous) >= settings["strict_ticks"]
     choices = select(folders, base, Path("../anchors"), data, waits=waits, break_ties=break_ties)
     chosen = actor
     evaluation = base

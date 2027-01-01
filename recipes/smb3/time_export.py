@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
+from progress import budget
 from recipe_io import digest
 from recipe_io import read
 from verify import from_power
@@ -21,7 +22,10 @@ from smb3.traces import SAMPLE
 def export(run: Path, out: Path) -> None:
     config = read(run / "run.json")
     schedule = config["schedule"]
-    final = run / f"policy-{schedule['rounds']:02}"
+    progress = read(run / "progress.json")[-1]
+    if progress["frames"] < budget(schedule):
+        raise ValueError("Training budget has not been reached")
+    final = run / f"policy-{progress['turn']:02}"
     selection = read(final / "selection.json")
     evaluated = run / selection["evaluation"]
     rows = read(evaluated / "episodes.json")
@@ -36,7 +40,7 @@ def export(run: Path, out: Path) -> None:
     shutil.copyfile(final / "policy.pt", model)
     write_json(
         out / "feedback.json",
-        dict(sha256=actual, source=config["actor"], frames=schedule["frames"] * schedule["rounds"]),
+        dict(sha256=actual, source=config["actor"], frames=progress["frames"]),
     )
     write_json(out / "config.json", dict(limit=schedule["limit"], time_bonus=schedule["time_bonus"]))
     write_json(

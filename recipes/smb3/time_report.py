@@ -12,8 +12,12 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from progress import budget
+from progress import check_frames
+from progress import review_due
 from recipe_io import digest
 from recipe_io import read
+from sweeps import Sweeps
 from time_routes import baseline_rows
 from time_run import measured
 
@@ -55,21 +59,23 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
     collection = 0.0
     total = 0
     hosts = Counter()
-    for turn in range(1, schedule["rounds"] + 1):
+    sweep = Sweeps(list(initial), schedule, initial) if "sweep" in schedule else None
+    while total < budget(schedule):
+        turn = len(batches) + 1
         folder = run / f"v{turn:02}"
         updated = folder / "update.json"
         if not updated.exists():
             break
-        review = turn % schedule["period"] == 0
+        raw = read(folder / "results.json")
+        check_frames(schedule, raw["frames"])
+        review = review_due(schedule, total, total + raw["frames"])
         gate = run / f"policy-{turn:02}"
         if review and not (gate / "selection.json").exists():
             break
         plan = read(folder / "plan.json")
-        raw = read(folder / "results.json")
         record = read(updated)
         if not (
             raw["turn"] == turn == plan["turn"]
-            and raw["frames"] == schedule["frames"]
             and record["actor"] == fingerprint == plan["actor_sha256"]
             and set(raw["hosts"]) == set(schedule["roles"])
             and {s["actor"] for s in raw["hosts"].values()} == {fingerprint}
@@ -87,10 +93,16 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
         collection += raw["seconds"]
         endpoint = updated
         entries = read(folder / "episodes.json")
+        if sweep:
+            sweep.check(entries, turn)
         played = [r for r in entries if not r["interrupted"]]
         for r in played:
             counts = per_course[r["course"]]
             counts["trials"] += 1
+            if sweep:
+                counts["extra_trials" if r["extra"] else "base_trials"] += 1
+                counts["extra_wins" if r["extra"] else "base_wins"] += r["result"] == "WIN"
+                counts["emulator_frames"] += r["used"]
             counts["wins"] += r["result"] == "WIN"
             if r["delay"] == 0 and r["mistake"] is None:
                 counts["standard_trials"] += 1
@@ -110,6 +122,8 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
             selected = baseline_rows(source)
             if selected.keys() != initial.keys():
                 raise ValueError("Course catalog changed")
+            if sweep:
+                sweep.set_policy(selected)
             policies.append(decision(source, total, pick["accepted"]))
         elapsed = endpoint.stat().st_mtime - start
         batches.append(
@@ -144,6 +158,11 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
                 after=row["time_left"],
                 ticks_saved=row["time_left"] - ref["time_left"],
                 frames_saved=ref["frames"] - row["frames"],
+                **(
+                    {k: count[k] for k in ("base_trials", "base_wins", "extra_trials", "extra_wins", "emulator_frames")}
+                    if sweep
+                    else {}
+                ),
                 **{
                     k: count[k] for k in ("wins", "trials", "standard_wins", "standard_trials", "recovered", "mistakes")
                 },
@@ -167,8 +186,17 @@ def audit(run: Path, zero: Path, out: Path) -> tuple[list[dict], list[dict]]:
             "value_updates",
         )
     }
+    coverage = {}
+    if sweep:
+        coverage = dict(
+            sweeps=len(batches),
+            extra_trials=sum(row["extra_trials"] for row in courses),
+            min_trials=min(row["trials"] for row in courses),
+            max_trials=max(row["trials"] for row in courses),
+        )
     summary = dict(
         **totals,
+        **coverage,
         host_frames=dict(hosts),
         collection_seconds=latest["collection_seconds"],
         elapsed=latest["seconds"],
@@ -205,7 +233,7 @@ def plot(path: Path, batches: list[dict], policies: list[dict]) -> None:
     for key, label, color in [("standard_reward", "Standard", teal), ("mean_reward", "All training starts", blue)]:
         top.plot(x, [r[key] for r in batches], ".-", lw=1.6, label=label, color=color)
     top.legend(ncol=2, loc="lower center", frameon=False)
-    top.set_ylim(-0.35, 1.45)
+    top.set_ylim(min(-0.35, min(r["mean_reward"] for r in batches) - 0.07), 1.45)
     bottom.set_title(
         "Total clock ticks left across all standard starts, policy alone",
         loc="left",
@@ -222,7 +250,7 @@ def plot(path: Path, batches: list[dict], policies: list[dict]) -> None:
         )
     bottom.set_ylim(min(py) - max(20, (max(py) - min(py)) * 0.1), max(py) + max(80, (max(py) - min(py)) * 0.3))
     bottom.set_xlabel("Total emulator frames (millions)", color=ink)
-    bottom.set_xlim(-12, 512)
+    bottom.set_xlim(-12, max(512, x[-1] + 12))
     bottom.set_xticks(range(0, 501, 50))
     for axis in (top, bottom):
         axis.spines[:].set_visible(False)
@@ -243,14 +271,13 @@ def main() -> None:
     schedule = read(args.run / "run.json")["schedule"]
     last = 0
     while True:
-        updates = len(list(args.run.glob("v*/update.json")))
-        gates = len(list(args.run.glob("policy-*/selection.json")))
-        ready = min(updates, (gates + 1) * schedule["period"] - 1)
+        path = args.run / "progress.json"
+        ready = len(read(path)) if path.exists() else 0
         if ready > last:
             batches, policies = audit(args.run, args.zero, args.out)
             plot(args.out / "rewards.png", batches, policies)
             last = len(batches)
-        if not args.watch or last == schedule["rounds"]:
+        if not args.watch or (last and sum(b["frames"] for b in batches) >= budget(schedule)):
             break
         time.sleep(2)
 
