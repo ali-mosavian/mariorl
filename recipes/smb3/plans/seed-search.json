@@ -1,0 +1,129 @@
+{
+  "batches": [
+    {
+      "seed": 42,
+      "simulations": 16,
+      "plans": 256,
+      "limit": 6400,
+      "navigate": false,
+      "detours": false
+    },
+    {
+      "seed": 300001,
+      "simulations": 16,
+      "plans": 320,
+      "navigate": false,
+      "limit": 6400,
+      "detours": false
+    },
+    {
+      "seed": 400001,
+      "simulations": 13,
+      "plans": 220,
+      "navigate": true,
+      "limit": 12000,
+      "detours": false
+    },
+    {
+      "seed": 500001,
+      "simulations": 14,
+      "plans": 300,
+      "navigate": true,
+      "limit": 12000,
+      "detours": true
+    },
+    {
+      "seed": 700001,
+      "simulations": 10,
+      "plans": 250,
+      "navigate": true,
+      "limit": 12000,
+      "detours": false
+    }
+  ],
+  "search": [
+    {
+      "course": "6-1",
+      "seed": 300064,
+      "previous": []
+    },
+    {
+      "course": "6-2",
+      "seed": 300065,
+      "previous": []
+    },
+    {
+      "course": "8-encounter-3",
+      "seed": 300202,
+      "previous": []
+    },
+    {
+      "course": "5-2",
+      "seed": 500049,
+      "previous": [
+        300049,
+        400049,
+        400154
+      ]
+    },
+    {
+      "course": "5-9",
+      "seed": 500056,
+      "previous": [
+        300056,
+        400056,
+        400161,
+        400266
+      ]
+    },
+    {
+      "course": "6-7",
+      "seed": 500076,
+      "previous": [
+        300076,
+        400076,
+        400181,
+        400286
+      ]
+    },
+    {
+      "course": "7-8",
+      "seed": 500092,
+      "previous": [
+        300092,
+        400092,
+        400197
+      ]
+    },
+    {
+      "course": "7-encounter-1",
+      "seed": 700084,
+      "previous": []
+    },
+    {
+      "course": "1-4",
+      "seed": 48,
+      "previous": []
+    },
+    {
+      "course": "5-6",
+      "seed": 104,
+      "previous": []
+    },
+    {
+      "course": "6-fortress-1",
+      "seed": 107,
+      "previous": []
+    },
+    {
+      "course": "3-6",
+      "seed": 71,
+      "previous": []
+    },
+    {
+      "course": "4-6",
+      "seed": 78,
+      "previous": []
+    }
+  ]
+}

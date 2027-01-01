@@ -1,0 +1,532 @@
+{
+  "search": {
+    "ch1t": {
+      "actor": "learn5/policy.pt",
+      "seed": 8330000,
+      "sims": 10,
+      "spec": "ch1t.json",
+      "climb": false,
+      "boss": false
+    },
+    "ch2t": {
+      "actor": "learn5/policy.pt",
+      "seed": 8340000,
+      "sims": 10,
+      "spec": "ch2t.json",
+      "climb": false,
+      "boss": false
+    },
+    "ch3t": {
+      "actor": "learn6/policy.pt",
+      "seed": 8350000,
+      "sims": 10,
+      "spec": "ch3t.json",
+      "climb": false,
+      "boss": false
+    },
+    "ch4o": {
+      "actor": "learn6/policy.pt",
+      "seed": 8370000,
+      "sims": 9,
+      "spec": "ch4o.json",
+      "climb": false,
+      "boss": false
+    },
+    "ch4t": {
+      "actor": "learn6/policy.pt",
+      "seed": 8360000,
+      "sims": 10,
+      "spec": "ch4t.json",
+      "climb": false,
+      "boss": false
+    },
+    "ch5t": {
+      "actor": "learn6/policy.pt",
+      "seed": 8380000,
+      "sims": 10,
+      "spec": "ch5t.json",
+      "climb": true,
+      "boss": false
+    },
+    "ch6t": {
+      "actor": "learn7/policy.pt",
+      "seed": 8390000,
+      "sims": 10,
+      "spec": "ch6t.json",
+      "climb": true,
+      "boss": true
+    },
+    "front1m": {
+      "actor": "R4-fit/policy.pt",
+      "seed": 8210000,
+      "sims": 10,
+      "plans": 1650,
+      "courses": [
+        "7-9",
+        "7-airship",
+        "7-fortress-1",
+        "7-fortress-2",
+        "8-castle",
+        "8-encounter-2",
+        "8-fortress"
+      ],
+      "phase": "SPACE",
+      "predecessors": []
+    },
+    "front1o": {
+      "actor": "R4-fit/policy.pt",
+      "seed": 8200000,
+      "sims": 10,
+      "plans": 2000,
+      "courses": [
+        "2-pyramid",
+        "3-3",
+        "3-8",
+        "3-fortress-1",
+        "4-2",
+        "4-4",
+        "4-fortress-1",
+        "5-3",
+        "5-tower",
+        "6-5",
+        "6-fortress-2",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7"
+      ],
+      "phase": "SPACE",
+      "predecessors": []
+    },
+    "front1t": {
+      "actor": "R4-fit/policy.pt",
+      "seed": 8220000,
+      "sims": 11,
+      "plans": 2800,
+      "courses": [
+        "2-pyramid",
+        "3-3",
+        "3-fortress-1",
+        "4-2",
+        "4-fortress-1",
+        "5-3",
+        "5-tower",
+        "6-5",
+        "6-fortress-2",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7",
+        "7-9",
+        "7-airship",
+        "7-fortress-1",
+        "7-fortress-2",
+        "8-castle",
+        "8-encounter-2",
+        "8-fortress"
+      ],
+      "phase": "SPACE",
+      "predecessors": []
+    },
+    "front2o": {
+      "actor": "R4-fit/policy.pt",
+      "seed": 8230000,
+      "sims": 9,
+      "plans": 5200,
+      "courses": [
+        "3-fortress-1",
+        "4-fortress-1",
+        "5-tower",
+        "6-5",
+        "6-fortress-2",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7",
+        "7-airship",
+        "7-fortress-1",
+        "7-fortress-2",
+        "8-castle",
+        "8-encounter-2",
+        "8-fortress"
+      ],
+      "phase": "ROOMS",
+      "predecessors": []
+    },
+    "front2t": {
+      "actor": "R5-fit/policy.pt",
+      "seed": 8240000,
+      "sims": 9,
+      "plans": 5500,
+      "courses": [
+        "3-fortress-1",
+        "4-fortress-1",
+        "5-tower",
+        "6-5",
+        "6-fortress-2",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7",
+        "7-airship",
+        "7-fortress-1",
+        "7-fortress-2",
+        "8-castle",
+        "8-encounter-2",
+        "8-fortress"
+      ],
+      "phase": "ROOMS",
+      "predecessors": []
+    },
+    "front3o": {
+      "actor": "R4-fit/policy.pt",
+      "seed": 8250000,
+      "sims": 10,
+      "plans": 5600,
+      "courses": [
+        "5-tower",
+        "6-5",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7",
+        "7-airship",
+        "7-fortress-1",
+        "8-castle",
+        "8-fortress"
+      ],
+      "phase": "MOVEMENT",
+      "predecessors": [
+        "front2o"
+      ]
+    },
+    "front3t": {
+      "actor": "learn1/policy.pt",
+      "seed": 8260000,
+      "sims": 9,
+      "plans": 7500,
+      "courses": [
+        "5-tower",
+        "6-5",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7",
+        "7-airship",
+        "7-fortress-1",
+        "8-castle",
+        "8-fortress",
+        "5-tower",
+        "6-5",
+        "7-1",
+        "7-2",
+        "7-5",
+        "7-6",
+        "7-7",
+        "7-airship",
+        "7-fortress-1",
+        "8-castle",
+        "8-fortress"
+      ],
+      "phase": "MOVEMENT",
+      "predecessors": [
+        "front2t"
+      ]
+    },
+    "front4o": {
+      "actor": "learn2/policy.pt",
+      "seed": 8280000,
+      "sims": 10,
+      "plans": 3200,
+      "courses": [
+        "7-airship:babb",
+        "7-6:00b6:120:96:1248",
+        "7-7:2fbd:2616:320",
+        "8-castle:47be:3792:320",
+        "5-tower:aeb5:552:80:1104",
+        "7-5:cda5:1208:256:1104",
+        "7-2:eeaf:1272:16:1368",
+        "5-tower:aeb5:16:336:1512",
+        "8-fortress:adba:3120:384:1512",
+        "8-fortress:7ab8:3136:304:1560",
+        "6-5:d7a7:1336:80:1776",
+        "7-fortress-1:cbb3:296:64:1008"
+      ],
+      "phase": "WAYPOINTS",
+      "predecessors": [
+        "front3o"
+      ]
+    },
+    "front4t": {
+      "actor": "learn3/policy.pt",
+      "seed": 8270000,
+      "sims": 10,
+      "plans": 4200,
+      "courses": [
+        "7-airship:babb",
+        "7-6:00b6:120:96:1248",
+        "7-7:2fbd:2616:320",
+        "8-castle:47be:3792:320",
+        "5-tower:aeb5:552:80:1104",
+        "7-5:cda5:1208:256:1104",
+        "7-2:eeaf:1272:16:1368",
+        "5-tower:aeb5:16:336:1512",
+        "8-fortress:adba:3120:384:1512",
+        "8-fortress:7ab8:3136:304:1560",
+        "6-5:d7a7:1336:80:1776",
+        "7-fortress-1:cbb3:296:64:1008",
+        "7-airship:babb",
+        "7-6:00b6:120:96:1248",
+        "7-7:2fbd:2616:320",
+        "8-castle:47be:3792:320",
+        "5-tower:aeb5:552:80:1104",
+        "7-5:cda5:1208:256:1104",
+        "7-2:eeaf:1272:16:1368",
+        "5-tower:aeb5:16:336:1512",
+        "8-fortress:adba:3120:384:1512",
+        "8-fortress:7ab8:3136:304:1560",
+        "6-5:d7a7:1336:80:1776",
+        "7-fortress-1:cbb3:296:64:1008"
+      ],
+      "phase": "WAYPOINTS",
+      "predecessors": [
+        "front3o",
+        "front3t"
+      ]
+    },
+    "front5o": {
+      "actor": "learn4/policy.pt",
+      "seed": 8300000,
+      "sims": 9,
+      "plans": 4100,
+      "courses": [
+        "7-2:eeaf:1928:336:72",
+        "7-2:eeaf:1824:288:84",
+        "7-5:cda5:1752:96:84",
+        "7-5:cda5:1600:112:36",
+        "7-5:cda5:1928:352:48",
+        "7-7:2fbd:3000:336:720",
+        "7-7:2fbd:2272:336:768",
+        "7-7:2fbd:2544:336:912",
+        "7-fortress-1:8eb2:464:176:1656",
+        "6-5:d7a7:1224:48:1032",
+        "6-5:d7a7:1336:80:1104",
+        "8-castle:2dbc:3700:336:48",
+        "8-castle:2dbc:3672:336:72",
+        "8-castle:2dbc:3730:336:72"
+      ],
+      "phase": "TIMERS",
+      "predecessors": [
+        "front4o"
+      ]
+    },
+    "front5t": {
+      "actor": "learn4/policy.pt",
+      "seed": 8290000,
+      "sims": 10,
+      "plans": 4800,
+      "courses": [
+        "7-2:eeaf:1928:336:72",
+        "7-2:eeaf:1824:288:84",
+        "7-5:cda5:1752:96:84",
+        "7-5:cda5:1600:112:36",
+        "7-5:cda5:1928:352:48",
+        "7-7:2fbd:3000:336:720",
+        "7-7:2fbd:2272:336:768",
+        "7-7:2fbd:2544:336:912",
+        "7-fortress-1:8eb2:464:176:1656",
+        "6-5:d7a7:1224:48:1032",
+        "6-5:d7a7:1336:80:1104",
+        "8-castle:2dbc:3700:336:48",
+        "8-castle:2dbc:3672:336:72",
+        "8-castle:2dbc:3730:336:72",
+        "7-2:eeaf:1928:336:72",
+        "7-2:eeaf:1824:288:84",
+        "7-5:cda5:1752:96:84",
+        "7-5:cda5:1600:112:36",
+        "7-5:cda5:1928:352:48",
+        "7-7:2fbd:3000:336:720",
+        "7-7:2fbd:2272:336:768",
+        "7-7:2fbd:2544:336:912",
+        "7-fortress-1:8eb2:464:176:1656",
+        "6-5:d7a7:1224:48:1032",
+        "6-5:d7a7:1336:80:1104",
+        "8-castle:2dbc:3700:336:48",
+        "8-castle:2dbc:3672:336:72",
+        "8-castle:2dbc:3730:336:72"
+      ],
+      "phase": "TIMERS",
+      "predecessors": [
+        "front4o",
+        "front4t"
+      ]
+    },
+    "front6o": {
+      "actor": "learn5/policy.pt",
+      "seed": 8320000,
+      "sims": 10,
+      "plans": 2600,
+      "courses": [
+        "6-5:d7a7:1336:104:264",
+        "6-5:d7a7:1304:112:204",
+        "6-5:d7a7:1336:80:228",
+        "6-5:d7a7:1296:80:288",
+        "7-5:cda5:1748:112:1680",
+        "7-5:cda5:1752:48:1260",
+        "7-5:cda5:1928:352:1440",
+        "7-fortress-1:8eb2:272:192:432",
+        "7-fortress-1:8eb2:200:176:432",
+        "7-fortress-1:8eb2:272:224:432"
+      ],
+      "phase": "FLIGHT",
+      "predecessors": [
+        "front5o",
+        "front5t"
+      ]
+    },
+    "front6t": {
+      "actor": "learn5/policy.pt",
+      "seed": 8310000,
+      "sims": 10,
+      "plans": 3300,
+      "courses": [
+        "6-5:d7a7:1336:104:264",
+        "6-5:d7a7:1304:112:204",
+        "6-5:d7a7:1336:80:228",
+        "6-5:d7a7:1296:80:288",
+        "7-5:cda5:1748:112:1680",
+        "7-5:cda5:1752:48:1260",
+        "7-5:cda5:1928:352:1440",
+        "7-fortress-1:8eb2:272:192:432",
+        "7-fortress-1:8eb2:200:176:432",
+        "7-fortress-1:8eb2:272:224:432",
+        "6-5:d7a7:1336:104:264",
+        "6-5:d7a7:1304:112:204",
+        "6-5:d7a7:1336:80:228",
+        "6-5:d7a7:1296:80:288",
+        "7-5:cda5:1748:112:1680",
+        "7-5:cda5:1752:48:1260",
+        "7-5:cda5:1928:352:1440",
+        "7-fortress-1:8eb2:272:192:432",
+        "7-fortress-1:8eb2:200:176:432",
+        "7-fortress-1:8eb2:272:224:432"
+      ],
+      "phase": "FLIGHT",
+      "predecessors": [
+        "front5o",
+        "front5t"
+      ]
+    },
+    "tower4t": {
+      "actor": "learn3/policy.pt",
+      "seed": 8270004,
+      "sims": 10,
+      "plans": 1000,
+      "courses": [
+        "5-tower:aeb5:552:80:1104",
+        "5-tower:aeb5:552:80:1104"
+      ],
+      "phase": "WAYPOINTS",
+      "predecessors": [
+        "front3o",
+        "front3t"
+      ]
+    }
+  },
+  "fits": {
+    "learn1": {
+      "base": "R5-fit/policy.pt",
+      "steps": 18000,
+      "feedback": [
+        "front1t",
+        "front1o",
+        "front2t"
+      ]
+    },
+    "learn2": {
+      "base": "learn1/policy.pt",
+      "steps": 0,
+      "feedback": [
+        "front2t"
+      ]
+    },
+    "learn3": {
+      "base": "learn2/policy.pt",
+      "steps": 8000,
+      "feedback": [
+        "front3t",
+        "front3o"
+      ]
+    },
+    "learn4": {
+      "base": "learn3/policy.pt",
+      "steps": 10000,
+      "feedback": [
+        "front4t-clean",
+        "front4o-clean",
+        "tower4t"
+      ]
+    },
+    "learn5": {
+      "base": "learn4/policy.pt",
+      "steps": 11500,
+      "feedback": [
+        "feedback5a"
+      ]
+    },
+    "learn6": {
+      "base": "learn5/policy.pt",
+      "steps": 5500,
+      "feedback": [
+        "feedback5b",
+        "front5o",
+        "front6t",
+        "front6o"
+      ]
+    },
+    "learn7": {
+      "base": "learn6/policy.pt",
+      "steps": 7400,
+      "feedback": [
+        "ch1t",
+        "ch2t",
+        "ch3t"
+      ]
+    },
+    "learn8": {
+      "base": "learn7/policy.pt",
+      "steps": 7000,
+      "feedback": [
+        "ch4t",
+        "ch4o",
+        "ch5t",
+        "ch6t"
+      ]
+    }
+  },
+  "partitions": {
+    "early": [
+      0,
+      5,
+      6,
+      7,
+      8,
+      11,
+      12,
+      13,
+      19,
+      20,
+      21,
+      22,
+      25,
+      26,
+      27
+    ]
+  }
+}

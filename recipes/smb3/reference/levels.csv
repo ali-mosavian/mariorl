@@ -1,0 +1,106 @@
+course,frames,transition,zero_wins,zero_trials,familiar_wins,familiar_trials,added_wins,added_trials,held_out_wins,held_out_trials,shifted_wins,shifted_trials,recovery_wins,recovery_trials,first_standard_clear,standard_repeat_wins,standard_repeat_trials,training_source
+1-1,1219,476,1,1,4,4,10,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+1-5,1403,507,1,1,4,4,10,10,0,10,1,5,2,10,Initial,8,8,R5-fit/policy.pt
+1-fortress,3080,549,1,1,4,4,7,10,2,10,0,5,0,10,Initial,8,8,R5-fit/policy.pt
+1-2,1212,477,1,1,4,4,10,10,4,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+1-6,974,481,1,1,0,4,1,10,0,10,0,5,1,10,Initial,8,8,R5-fit/policy.pt
+1-3,1050,511,1,1,4,4,9,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+1-4,3855,499,1,1,0,4,2,10,0,10,0,5,2,10,Fit 2,8,8,rebuilt/1-4.48.buttons
+1-encounter,208,365,1,1,4,4,10,10,2,10,1,5,3,5,Initial,8,8,R5-fit/policy.pt
+1-airship,3267,2126,1,1,4,4,10,10,0,10,1,5,5,10,Initial,8,8,R5-fit/policy.pt
+2-1,1307,507,1,1,4,4,10,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+2-2,1469,506,1,1,4,4,9,10,0,10,0,5,5,10,Initial,8,8,R5-fit/policy.pt
+2-fortress,3529,554,1,1,4,4,4,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+2-3,1749,507,1,1,4,4,4,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+2-encounter-1,291,427,1,1,4,4,10,10,0,10,0,5,5,7,Initial,8,8,R5-fit/policy.pt
+2-desert,1140,508,1,1,4,4,7,10,4,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+2-5,1003,512,1,1,4,4,10,10,2,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+2-4,1041,512,1,1,4,4,9,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+2-airship,4248,2156,1,1,4,4,10,10,0,10,1,5,2,10,Initial,8,8,R5-fit/policy.pt
+2-encounter-2,348,428,1,1,4,4,10,10,2,10,1,5,8,9,Initial,8,8,R5-fit/policy.pt
+2-pyramid,2299,520,1,1,1,4,1,10,0,10,0,5,2,10,Fit 1,8,8,front1t/2-pyramid.8220000.buttons
+2-encounter-3,229,428,1,1,4,4,10,10,0,10,0,5,5,6,Initial,8,8,R5-fit/policy.pt
+3-2,3959,507,1,1,2,4,4,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+3-1,1963,477,1,1,4,4,5,10,0,10,1,5,1,10,Initial,8,8,R5-fit/policy.pt
+3-3,2072,505,1,1,0,4,0,10,0,10,0,5,2,10,Fit 1,8,8,front1t/3-3.8220001.buttons
+3-fortress-1,1886,525,1,1,0,4,1,10,0,10,0,5,2,10,Fit 1,8,8,front2t/3-fortress-1.8240000.buttons
+3-encounter-1,721,428,1,1,4,4,10,10,1,10,2,5,3,10,Initial,8,8,R5-fit/policy.pt
+3-4,1467,474,1,1,4,4,7,10,1,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+3-5,2464,475,1,1,0,4,0,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+3-encounter-2,287,396,1,1,4,4,10,10,0,10,0,5,5,7,Initial,8,8,R5-fit/policy.pt
+3-6,3983,506,1,1,0,4,0,10,0,10,0,5,0,10,Fit 1,8,8,rebuilt/3-6.71.buttons
+3-8,2375,478,1,1,0,4,0,10,0,10,0,5,2,10,Fit 1,8,8,front1o/3-8.8200002.buttons
+3-9,4555,468,1,1,2,4,5,10,0,10,1,5,2,10,Initial,8,8,R5-fit/policy.pt
+3-7,980,482,1,1,4,4,10,10,0,10,0,5,1,10,Initial,8,8,R5-fit/policy.pt
+3-fortress-2,2486,557,1,1,4,4,7,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+3-airship,4439,2156,1,1,4,4,10,10,0,10,1,5,1,10,Initial,8,8,R5-fit/policy.pt
+4-airship,7507,2156,1,1,4,4,10,10,0,10,2,5,2,10,Initial,8,8,R5-fit/policy.pt
+4-6,1286,507,1,1,1,4,6,10,0,10,0,5,2,10,Fit 1,8,8,rebuilt/4-6.78.buttons
+4-encounter-1,288,427,1,1,4,4,10,10,1,10,0,5,4,7,Initial,8,8,R5-fit/policy.pt
+4-5,8349,554,1,1,4,4,4,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+4-fortress-1,2132,552,1,1,1,4,2,10,0,10,0,5,1,10,Fit 1,8,8,front2o/4-fortress-1.8230001.buttons
+4-encounter-2,294,427,1,1,4,4,10,10,0,10,2,5,5,7,Initial,8,8,R5-fit/policy.pt
+4-fortress-2,2084,551,1,1,4,4,8,10,0,10,0,5,1,10,Initial,8,8,R5-fit/policy.pt
+4-4,4826,504,1,1,1,4,5,10,0,10,1,5,0,10,500M,8,8,R5-fit/policy.pt
+4-encounter-3,288,428,1,1,4,4,10,10,1,10,0,5,4,7,Initial,8,8,R5-fit/policy.pt
+4-3,2224,513,1,1,4,4,9,10,1,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+4-2,1809,569,1,1,0,4,2,10,0,10,0,5,0,10,Fit 1,8,8,front1o/4-2.8200004.buttons
+4-1,1358,507,1,1,4,4,7,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+5-1,1538,509,1,1,4,4,10,10,0,10,1,5,2,10,Initial,8,8,R5-fit/policy.pt
+5-2,6416,503,1,1,0,4,0,10,0,10,0,5,3,10,Fit 1,8,8,rebuilt/5-2.500049.buttons
+5-fortress-1,1448,623,1,1,4,4,9,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+5-3,4230,506,1,1,0,4,0,10,0,10,0,5,5,10,Fit 1,8,8,front1t/5-3.8220005.buttons
+5-encounter-1,457,395,1,1,4,4,10,10,2,10,1,5,5,10,Initial,8,8,R5-fit/policy.pt
+5-encounter-2,457,395,1,1,4,4,10,10,2,10,1,5,5,10,Initial,8,8,R5-fit/policy.pt
+5-tower,4420,86,1,1,0,4,1,10,0,10,0,5,1,10,Fit 4,8,8,tower4t/5-tower.8270005.buttons
+5-airship,4308,2186,1,1,4,4,10,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+5-9,3103,568,1,1,1,4,0,10,0,10,0,5,2,10,Fit 1,8,8,rebuilt/5-9.500056.buttons
+5-fortress-2,1983,552,1,1,2,4,3,10,0,10,0,5,5,10,Initial,8,8,R5-fit/policy.pt
+5-8,1112,513,1,1,4,4,10,10,1,10,0,5,5,10,Initial,8,8,R5-fit/policy.pt
+5-4,1034,515,1,1,4,4,8,10,1,10,0,5,0,10,Initial,8,8,R5-fit/policy.pt
+5-encounter-3,589,428,1,1,4,4,10,10,3,10,1,5,4,10,Initial,8,8,R5-fit/policy.pt
+5-7,1171,512,1,1,4,4,9,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+5-5,991,578,1,1,4,4,10,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+5-6,3332,470,1,1,2,4,4,10,0,10,0,5,3,10,Fit 1,8,8,rebuilt/5-6.104.buttons
+6-1,1387,479,1,1,4,4,10,10,2,10,0,5,4,10,Fit 1,8,8,rebuilt/6-1.300064.buttons
+6-2,4317,499,1,1,0,4,0,10,0,10,0,5,1,10,Fit 1,8,8,rebuilt/6-2.300065.buttons
+6-fortress-1,3446,550,1,1,2,4,5,10,0,10,3,5,4,10,Fit 2,8,8,rebuilt/6-fortress-1.107.buttons
+6-encounter-1,395,396,1,1,4,4,10,10,8,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-3,1071,510,1,1,4,4,9,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+6-4,1014,515,1,1,4,4,7,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-6,2562,504,1,1,4,4,4,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-5,3606,516,1,1,0,4,1,10,0,10,0,5,4,10,Fit 6,8,8,front6t/6-5.8310012.buttons
+6-encounter-2,395,396,1,1,4,4,10,10,8,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-fortress-2,2652,652,1,1,0,4,1,10,0,10,0,5,1,10,Fit 1,8,8,front2t/6-fortress-2.8240004.buttons
+6-encounter-3,395,396,1,1,4,4,10,10,8,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-8,1212,478,1,1,3,4,10,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+6-7,7101,493,1,1,0,4,0,10,0,10,0,5,4,10,Fit 1,8,8,rebuilt/6-7.500076.buttons
+6-9,7019,462,1,1,0,4,0,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+6-fortress-3,2371,556,1,1,4,4,9,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-10,1151,511,1,1,4,4,10,10,3,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+6-airship,4655,2156,1,1,4,4,10,10,0,10,1,5,2,10,Initial,8,8,R5-fit/policy.pt
+7-1,4740,470,1,1,0,4,1,10,0,10,0,5,2,10,Fit 3,8,8,front3t/7-1.8260002.buttons
+7-2,4886,473,1,1,0,4,0,10,0,10,0,5,2,10,Fit 5,8,8,front5t/7-2.8290000.buttons
+7-4,5515,468,1,1,3,4,4,10,0,10,0,5,6,10,Initial,8,8,R5-fit/policy.pt
+7-encounter-1,4421,396,1,1,4,4,9,10,0,10,0,5,2,10,Fit 1,8,8,rebuilt/7-encounter-1.700084.buttons
+7-3,1317,477,1,1,4,4,7,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+7-fortress-1,7122,507,1,1,0,4,1,10,0,10,0,5,3,10,Fit 8,8,8,ch6t/7-fortress-1.8390002.buttons
+7-5,6629,473,1,1,0,4,2,10,0,10,0,5,3,10,Fit 7,8,8,ch3t/7-5.8350016.buttons
+7-6,5204,467,1,1,0,4,1,10,0,10,0,5,2,10,Fit 4,8,8,front4o-clean/7-6.8280001.buttons
+7-7,2448,467,1,1,1,4,3,10,0,10,0,5,3,10,Fit 5,8,8,front5t/7-7.8290019.buttons
+7-9,4301,469,1,1,0,4,1,10,0,10,0,5,1,10,Fit 1,8,8,front1t/7-9.8220014.buttons
+7-airship,7332,2186,1,1,0,4,0,10,0,10,0,5,3,10,Fit 4,8,8,front4t-clean/7-airship.8270000.buttons
+7-8,8825,463,1,1,2,4,0,10,0,10,0,5,3,10,Fit 1,8,8,rebuilt/7-8.500092.buttons
+7-fortress-2,3907,518,1,1,0,4,0,10,0,10,0,5,2,10,Fit 2,8,8,front2t/7-fortress-2.8240012.buttons
+7-encounter-2,814,396,1,1,4,4,9,10,0,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+8-encounter-1,6295,366,1,1,4,4,10,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+8-encounter-2,5246,491,1,1,2,4,5,10,0,10,1,5,2,10,Fit 1,8,8,front2t/8-encounter-2.8240014.buttons
+8-encounter-3,3811,492,1,1,0,4,0,10,0,10,0,5,1,10,Fit 1,8,8,rebuilt/8-encounter-3.300202.buttons
+8-hand-1,1401,107,1,1,4,4,10,10,1,10,0,5,2,10,Initial,8,8,R5-fit/policy.pt
+8-hand-2,956,107,1,1,4,4,10,10,0,10,0,5,4,10,Initial,8,8,R5-fit/policy.pt
+8-hand-3,1357,107,1,1,4,4,10,10,0,10,1,5,2,10,Initial,8,8,R5-fit/policy.pt
+8-2,1776,448,1,1,4,4,7,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+8-1,4356,445,1,1,0,4,0,10,0,10,0,5,5,10,Initial,8,8,R5-fit/policy.pt
+8-fortress,5426,495,1,1,0,4,0,10,0,10,0,5,1,10,Fit 4,8,8,front4o-clean/8-fortress.8280009.buttons
+8-encounter-4,4583,487,1,1,4,4,6,10,0,10,0,5,3,10,Initial,8,8,R5-fit/policy.pt
+8-castle,9285,1,1,1,0,4,0,10,0,10,0,5,1,10,Fit 5,8,8,front5t/8-castle.8290013.buttons

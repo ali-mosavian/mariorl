@@ -1,0 +1,266 @@
+[
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380002.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1630,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380002.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1700,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380002.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1750,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380001.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1630,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380001.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1700,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380001.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1750,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380003.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1630,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380003.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1700,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380003.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1750,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380005.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1630,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380005.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1700,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch5t/7-fortress-1.8380005.00.route",
+    "goals": [
+      {
+        "room": "8eb2",
+        "x": 1560,
+        "y": 368,
+        "dx": 78,
+        "dy": 110,
+        "active": true,
+        "limit": 300
+      },
+      {
+        "room": "8eb2",
+        "x": 1750,
+        "y": 336,
+        "seeks_win": true,
+        "limit": 2500
+      }
+    ]
+  }
+]

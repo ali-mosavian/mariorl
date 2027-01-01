@@ -1,0 +1,1178 @@
+[
+  {
+    "course": "7-fortress-1",
+    "path": "ch2t/7-fortress-1.8340000.01.route",
+    "goals": [
+      {
+        "room": "cbb3",
+        "x": 1752,
+        "y": 320,
+        "enter": 16,
+        "suit": 5,
+        "dy": 45
+      },
+      {
+        "room": "cbb3",
+        "x": 1792,
+        "y": 368,
+        "dx": 38,
+        "dy": 20,
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "x": 848,
+        "y": 368,
+        "suit": 5,
+        "dx": 28,
+        "dy": 22,
+        "enter": 16
+      },
+      {
+        "room": "cbb3",
+        "x": 1232,
+        "y": 368,
+        "suit": 5,
+        "active": true,
+        "dx": 44,
+        "dy": 56
+      },
+      {
+        "room": "cbb3",
+        "x": 556,
+        "y": 368,
+        "suit": 5,
+        "charged": 120,
+        "dx": 168,
+        "dy": 90
+      },
+      {
+        "room": "cbb3",
+        "x": 296,
+        "y": 64,
+        "suit": 5,
+        "enter": 16,
+        "dx": 20,
+        "dy": 46,
+        "limit": 3000
+      },
+      {
+        "seeks_win": true,
+        "limit": 2700
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "front5t/7-5.8290004.cda5.route",
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1808,
+        "y": 383,
+        "missing": [
+          113,
+          22,
+          68
+        ],
+        "dx": 24,
+        "dy": 40
+      },
+      {
+        "room": "cda5",
+        "x": 1672,
+        "y": 352,
+        "dx": 18,
+        "dy": 35,
+        "enter": 16
+      },
+      {
+        "room": "cda5",
+        "x": 1424,
+        "y": 78,
+        "dx": 30,
+        "dy": 44,
+        "missing": [
+          89,
+          3,
+          68
+        ]
+      },
+      {
+        "room": "cda5",
+        "x": 1184,
+        "y": 80,
+        "dx": 24,
+        "dy": 25,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1280,
+        "y": 16,
+        "dx": 24,
+        "dy": 14,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1740,
+        "y": 32,
+        "dx": 24,
+        "dy": 20,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1752,
+        "y": 112,
+        "dx": 20,
+        "dy": 36,
+        "enter": 32
+      },
+      {
+        "room": "cda5",
+        "x": 1792,
+        "y": 320,
+        "dx": 40,
+        "dy": 40,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "ch2t/7-5.8340003.06.route",
+    "depth": 84,
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1832,
+        "y": 308,
+        "dx": 16,
+        "dy": 19
+      },
+      {
+        "room": "cda5",
+        "x": 1904,
+        "y": 320,
+        "dx": 16,
+        "dy": 24
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch2t/7-fortress-1.8340000.01.route",
+    "goals": [
+      {
+        "room": "cbb3",
+        "x": 1752,
+        "y": 320,
+        "enter": 16,
+        "suit": 5,
+        "dy": 45
+      },
+      {
+        "room": "cbb3",
+        "x": 1792,
+        "y": 368,
+        "dx": 38,
+        "dy": 20,
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "x": 848,
+        "y": 368,
+        "suit": 5,
+        "dx": 28,
+        "dy": 22,
+        "enter": 16
+      },
+      {
+        "room": "cbb3",
+        "x": 1232,
+        "y": 368,
+        "suit": 5,
+        "active": true,
+        "dx": 44,
+        "dy": 56
+      },
+      {
+        "room": "cbb3",
+        "x": 556,
+        "y": 368,
+        "suit": 5,
+        "charged": 120,
+        "dx": 168,
+        "dy": 90
+      },
+      {
+        "room": "cbb3",
+        "x": 296,
+        "y": 64,
+        "suit": 5,
+        "enter": 16,
+        "dx": 20,
+        "dy": 46,
+        "limit": 3000
+      },
+      {
+        "seeks_win": true,
+        "limit": 2700
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "front5t/7-5.8290004.cda5.route",
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1808,
+        "y": 383,
+        "missing": [
+          113,
+          22,
+          68
+        ],
+        "dx": 24,
+        "dy": 40
+      },
+      {
+        "room": "cda5",
+        "x": 1672,
+        "y": 352,
+        "dx": 18,
+        "dy": 35,
+        "enter": 16
+      },
+      {
+        "room": "cda5",
+        "x": 1424,
+        "y": 78,
+        "dx": 30,
+        "dy": 44,
+        "missing": [
+          89,
+          3,
+          68
+        ]
+      },
+      {
+        "room": "cda5",
+        "x": 1184,
+        "y": 80,
+        "dx": 24,
+        "dy": 25,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1280,
+        "y": 16,
+        "dx": 24,
+        "dy": 14,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1740,
+        "y": 32,
+        "dx": 24,
+        "dy": 20,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1752,
+        "y": 112,
+        "dx": 20,
+        "dy": 36,
+        "enter": 32
+      },
+      {
+        "room": "cda5",
+        "x": 1792,
+        "y": 320,
+        "dx": 40,
+        "dy": 40,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "ch2t/7-5.8340003.06.route",
+    "depth": 84,
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1832,
+        "y": 308,
+        "dx": 16,
+        "dy": 19
+      },
+      {
+        "room": "cda5",
+        "x": 1904,
+        "y": 320,
+        "dx": 16,
+        "dy": 24
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch2t/7-fortress-1.8340000.01.route",
+    "goals": [
+      {
+        "room": "cbb3",
+        "x": 1752,
+        "y": 320,
+        "enter": 16,
+        "suit": 5,
+        "dy": 45
+      },
+      {
+        "room": "cbb3",
+        "x": 1792,
+        "y": 368,
+        "dx": 38,
+        "dy": 20,
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "x": 848,
+        "y": 368,
+        "suit": 5,
+        "dx": 28,
+        "dy": 22,
+        "enter": 16
+      },
+      {
+        "room": "cbb3",
+        "x": 1232,
+        "y": 368,
+        "suit": 5,
+        "active": true,
+        "dx": 44,
+        "dy": 56
+      },
+      {
+        "room": "cbb3",
+        "x": 556,
+        "y": 368,
+        "suit": 5,
+        "charged": 120,
+        "dx": 168,
+        "dy": 90
+      },
+      {
+        "room": "cbb3",
+        "x": 296,
+        "y": 64,
+        "suit": 5,
+        "enter": 16,
+        "dx": 20,
+        "dy": 46,
+        "limit": 3000
+      },
+      {
+        "seeks_win": true,
+        "limit": 2700
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "front5t/7-5.8290004.cda5.route",
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1808,
+        "y": 383,
+        "missing": [
+          113,
+          22,
+          68
+        ],
+        "dx": 24,
+        "dy": 40
+      },
+      {
+        "room": "cda5",
+        "x": 1672,
+        "y": 352,
+        "dx": 18,
+        "dy": 35,
+        "enter": 16
+      },
+      {
+        "room": "cda5",
+        "x": 1424,
+        "y": 78,
+        "dx": 30,
+        "dy": 44,
+        "missing": [
+          89,
+          3,
+          68
+        ]
+      },
+      {
+        "room": "cda5",
+        "x": 1184,
+        "y": 80,
+        "dx": 24,
+        "dy": 25,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1280,
+        "y": 16,
+        "dx": 24,
+        "dy": 14,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1740,
+        "y": 32,
+        "dx": 24,
+        "dy": 20,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1752,
+        "y": 112,
+        "dx": 20,
+        "dy": 36,
+        "enter": 32
+      },
+      {
+        "room": "cda5",
+        "x": 1792,
+        "y": 320,
+        "dx": 40,
+        "dy": 40,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "ch2t/7-5.8340003.06.route",
+    "depth": 84,
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1832,
+        "y": 308,
+        "dx": 16,
+        "dy": 19
+      },
+      {
+        "room": "cda5",
+        "x": 1904,
+        "y": 320,
+        "dx": 16,
+        "dy": 24
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch2t/7-fortress-1.8340000.01.route",
+    "goals": [
+      {
+        "room": "cbb3",
+        "x": 1752,
+        "y": 320,
+        "enter": 16,
+        "suit": 5,
+        "dy": 45
+      },
+      {
+        "room": "cbb3",
+        "x": 1792,
+        "y": 368,
+        "dx": 38,
+        "dy": 20,
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "x": 848,
+        "y": 368,
+        "suit": 5,
+        "dx": 28,
+        "dy": 22,
+        "enter": 16
+      },
+      {
+        "room": "cbb3",
+        "x": 1232,
+        "y": 368,
+        "suit": 5,
+        "active": true,
+        "dx": 44,
+        "dy": 56
+      },
+      {
+        "room": "cbb3",
+        "x": 556,
+        "y": 368,
+        "suit": 5,
+        "charged": 120,
+        "dx": 168,
+        "dy": 90
+      },
+      {
+        "room": "cbb3",
+        "x": 296,
+        "y": 64,
+        "suit": 5,
+        "enter": 16,
+        "dx": 20,
+        "dy": 46,
+        "limit": 3000
+      },
+      {
+        "seeks_win": true,
+        "limit": 2700
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "front5t/7-5.8290004.cda5.route",
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1808,
+        "y": 383,
+        "missing": [
+          113,
+          22,
+          68
+        ],
+        "dx": 24,
+        "dy": 40
+      },
+      {
+        "room": "cda5",
+        "x": 1672,
+        "y": 352,
+        "dx": 18,
+        "dy": 35,
+        "enter": 16
+      },
+      {
+        "room": "cda5",
+        "x": 1424,
+        "y": 78,
+        "dx": 30,
+        "dy": 44,
+        "missing": [
+          89,
+          3,
+          68
+        ]
+      },
+      {
+        "room": "cda5",
+        "x": 1184,
+        "y": 80,
+        "dx": 24,
+        "dy": 25,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1280,
+        "y": 16,
+        "dx": 24,
+        "dy": 14,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1740,
+        "y": 32,
+        "dx": 24,
+        "dy": 20,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1752,
+        "y": 112,
+        "dx": 20,
+        "dy": 36,
+        "enter": 32
+      },
+      {
+        "room": "cda5",
+        "x": 1792,
+        "y": 320,
+        "dx": 40,
+        "dy": 40,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "ch2t/7-5.8340003.06.route",
+    "depth": 84,
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1832,
+        "y": 308,
+        "dx": 16,
+        "dy": 19
+      },
+      {
+        "room": "cda5",
+        "x": 1904,
+        "y": 320,
+        "dx": 16,
+        "dy": 24
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch2t/7-fortress-1.8340000.01.route",
+    "goals": [
+      {
+        "room": "cbb3",
+        "x": 1752,
+        "y": 320,
+        "enter": 16,
+        "suit": 5,
+        "dy": 45
+      },
+      {
+        "room": "cbb3",
+        "x": 1792,
+        "y": 368,
+        "dx": 38,
+        "dy": 20,
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "x": 848,
+        "y": 368,
+        "suit": 5,
+        "dx": 28,
+        "dy": 22,
+        "enter": 16
+      },
+      {
+        "room": "cbb3",
+        "x": 1232,
+        "y": 368,
+        "suit": 5,
+        "active": true,
+        "dx": 44,
+        "dy": 56
+      },
+      {
+        "room": "cbb3",
+        "x": 556,
+        "y": 368,
+        "suit": 5,
+        "charged": 120,
+        "dx": 168,
+        "dy": 90
+      },
+      {
+        "room": "cbb3",
+        "x": 296,
+        "y": 64,
+        "suit": 5,
+        "enter": 16,
+        "dx": 20,
+        "dy": 46,
+        "limit": 3000
+      },
+      {
+        "seeks_win": true,
+        "limit": 2700
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "front5t/7-5.8290004.cda5.route",
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1808,
+        "y": 383,
+        "missing": [
+          113,
+          22,
+          68
+        ],
+        "dx": 24,
+        "dy": 40
+      },
+      {
+        "room": "cda5",
+        "x": 1672,
+        "y": 352,
+        "dx": 18,
+        "dy": 35,
+        "enter": 16
+      },
+      {
+        "room": "cda5",
+        "x": 1424,
+        "y": 78,
+        "dx": 30,
+        "dy": 44,
+        "missing": [
+          89,
+          3,
+          68
+        ]
+      },
+      {
+        "room": "cda5",
+        "x": 1184,
+        "y": 80,
+        "dx": 24,
+        "dy": 25,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1280,
+        "y": 16,
+        "dx": 24,
+        "dy": 14,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1740,
+        "y": 32,
+        "dx": 24,
+        "dy": 20,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1752,
+        "y": 112,
+        "dx": 20,
+        "dy": 36,
+        "enter": 32
+      },
+      {
+        "room": "cda5",
+        "x": 1792,
+        "y": 320,
+        "dx": 40,
+        "dy": 40,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "ch2t/7-5.8340003.06.route",
+    "depth": 84,
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1832,
+        "y": 308,
+        "dx": 16,
+        "dy": 19
+      },
+      {
+        "room": "cda5",
+        "x": 1904,
+        "y": 320,
+        "dx": 16,
+        "dy": 24
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-fortress-1",
+    "path": "ch2t/7-fortress-1.8340000.01.route",
+    "goals": [
+      {
+        "room": "cbb3",
+        "x": 1752,
+        "y": 320,
+        "enter": 16,
+        "suit": 5,
+        "dy": 45
+      },
+      {
+        "room": "cbb3",
+        "x": 1792,
+        "y": 368,
+        "dx": 38,
+        "dy": 20,
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "suit": 5,
+        "active": true
+      },
+      {
+        "room": "8eb2",
+        "x": 848,
+        "y": 368,
+        "suit": 5,
+        "dx": 28,
+        "dy": 22,
+        "enter": 16
+      },
+      {
+        "room": "cbb3",
+        "x": 1232,
+        "y": 368,
+        "suit": 5,
+        "active": true,
+        "dx": 44,
+        "dy": 56
+      },
+      {
+        "room": "cbb3",
+        "x": 556,
+        "y": 368,
+        "suit": 5,
+        "charged": 120,
+        "dx": 168,
+        "dy": 90
+      },
+      {
+        "room": "cbb3",
+        "x": 296,
+        "y": 64,
+        "suit": 5,
+        "enter": 16,
+        "dx": 20,
+        "dy": 46,
+        "limit": 3000
+      },
+      {
+        "seeks_win": true,
+        "limit": 2700
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "front5t/7-5.8290004.cda5.route",
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1808,
+        "y": 383,
+        "missing": [
+          113,
+          22,
+          68
+        ],
+        "dx": 24,
+        "dy": 40
+      },
+      {
+        "room": "cda5",
+        "x": 1672,
+        "y": 352,
+        "dx": 18,
+        "dy": 35,
+        "enter": 16
+      },
+      {
+        "room": "cda5",
+        "x": 1424,
+        "y": 78,
+        "dx": 30,
+        "dy": 44,
+        "missing": [
+          89,
+          3,
+          68
+        ]
+      },
+      {
+        "room": "cda5",
+        "x": 1184,
+        "y": 80,
+        "dx": 24,
+        "dy": 25,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1280,
+        "y": 16,
+        "dx": 24,
+        "dy": 14,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1740,
+        "y": 32,
+        "dx": 24,
+        "dy": 20,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1752,
+        "y": 112,
+        "dx": 20,
+        "dy": 36,
+        "enter": 32
+      },
+      {
+        "room": "cda5",
+        "x": 1792,
+        "y": 320,
+        "dx": 40,
+        "dy": 40,
+        "active": true
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  },
+  {
+    "course": "7-5",
+    "path": "ch2t/7-5.8340003.06.route",
+    "depth": 84,
+    "goals": [
+      {
+        "room": "cda5",
+        "x": 1832,
+        "y": 308,
+        "dx": 16,
+        "dy": 19
+      },
+      {
+        "room": "cda5",
+        "x": 1904,
+        "y": 320,
+        "dx": 16,
+        "dy": 24
+      },
+      {
+        "room": "cda5",
+        "x": 1928,
+        "y": 352,
+        "dx": 20,
+        "dy": 36,
+        "enter": 16
+      },
+      {
+        "room": "e9bc",
+        "x": 1000,
+        "y": 366,
+        "seeks_win": true
+      }
+    ]
+  }
+]
